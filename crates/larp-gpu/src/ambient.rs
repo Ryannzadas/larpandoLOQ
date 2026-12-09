@@ -25,12 +25,15 @@
 //! occlusion but the creases'.
 //!
 //! `LARP_AMBIENT`:
-//! - unset: the estimate at [`SHARE`] (the share tested on a GTX 1660 SUPER).
+//! - unset: on NVIDIA cards the estimate at [`SHARE`] (the share tested on a
+//!   GTX 1660 SUPER); elsewhere off, as it is untested there.
 //! - `0`/`off`: the title's own output.
 //! - a number: that share of the estimate (1: all of it).
 //! - `constant:<level>`: the same light everywhere, as beloooo's fork has it.
 //!
-//! `LARP_AMBIENT_SHADE=<strength>,<radius in metres>` sets the creases.
+//! `LARP_AMBIENT_SHADE=<strength>,<radius in metres>` sets the creases
+//! (strength 0 to [`MOST_STRENGTH`], radius above 0 to [`MOST_RADIUS`]; a part
+//! out of range or not a number keeps its default).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -84,9 +87,11 @@ enum Set {
     Constant(f32),
 }
 
-fn parse(set: Option<&str>) -> Set {
+/// `LARP_AMBIENT`'s value `set` on a host whose card is NVIDIA's or not.
+fn parse(set: Option<&str>, nvidia: bool) -> Set {
     let Some(set) = set else {
-        return Set::Estimate(SHARE);
+        // Validated on NVIDIA only (GTX 1660 SUPER); other vendors opt in.
+        return if nvidia { Set::Estimate(SHARE) } else { Set::Off };
     };
     let number = |t: &str| t.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
     match set.trim().strip_prefix("constant:") {
@@ -97,7 +102,7 @@ fn parse(set: Option<&str>) -> Set {
 
 fn set() -> Set {
     static SET: OnceLock<Set> = OnceLock::new();
-    *SET.get_or_init(|| parse(std::env::var("LARP_AMBIENT").ok().as_deref()))
+    *SET.get_or_init(|| parse(std::env::var("LARP_AMBIENT").ok().as_deref(), larp_shader::emit::host_nvidia()))
 }
 
 /// Whether the stand-in runs with `set` and host ray queries `queries`: only
@@ -111,19 +116,28 @@ pub(crate) fn on() -> bool {
     on_with(set(), larp_shader::emit::host_inline_rt())
 }
 
+/// The creases' shade: the most strength and radius (metres) taken.
+const MOST_STRENGTH: f32 = 4.0;
+const MOST_RADIUS: f32 = 10.0;
+
+/// Strength and radius of the creases' shade from `LARP_AMBIENT_SHADE`'s
+/// value: each part that is a finite number in range, else its default
+/// (`1`, `0.6`). They go to the shader as they are.
+fn parse_shade(set: &str) -> [f32; 2] {
+    let mut shade = [1.0, 0.6];
+    let fits = [|v: f32| (0.0..=MOST_STRENGTH).contains(&v), |v: f32| v > 0.0 && v <= MOST_RADIUS];
+    for ((to, fits), v) in shade.iter_mut().zip(fits).zip(set.split(',')) {
+        if let Some(v) = v.trim().parse::<f32>().ok().filter(|v| v.is_finite() && fits(*v)) {
+            *to = v;
+        }
+    }
+    shade
+}
+
 /// Strength and radius of the creases' shade.
 fn shade() -> [f32; 2] {
     static SET: OnceLock<[f32; 2]> = OnceLock::new();
-    *SET.get_or_init(|| {
-        let mut shade = [1.0, 0.6];
-        let set = std::env::var("LARP_AMBIENT_SHADE").unwrap_or_default();
-        for (to, v) in shade.iter_mut().zip(set.split(',')) {
-            if let Ok(v) = v.trim().parse() {
-                *to = v;
-            }
-        }
-        shade
-    })
+    *SET.get_or_init(|| parse_shade(&std::env::var("LARP_AMBIENT_SHADE").unwrap_or_default()))
 }
 
 /// The format a shader reads the depth plane of a texture of `format` as.
@@ -189,7 +203,9 @@ void mean() {
     for (uint i = 0; i < CELLS; i++) sum += cells[i].rgb;
     float4 was = cells[CELLS];
     float3 now = sum / CELLS;
-    cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, follow) : now, 1.0);
+    // `follow` is 1 for the first mean: the buffer is new and its contents
+    // undefined, so the mean before is not read at all.
+    cells[CELLS] = float4(follow < 1.0 && was.a > 0.0 ? lerp(was.rgb, now, follow) : now, 1.0);
 }
 #endif
 
@@ -427,6 +443,20 @@ fn uav_barrier(list: &ID3D12GraphicsCommandList) {
 /// to begin with.
 static KEPT: AtomicBool = AtomicBool::new(false);
 
+/// How fast the slow mean of the light follows the frame's: all of it for
+/// the first mean (`first`), whose mean before is the new buffer's undefined
+/// contents; a little each frame after.
+fn follow(first: bool) -> f32 {
+    if first { 1.0 } else { 0.04 }
+}
+
+/// The slow mean after one frame, as `mean` works it out: `was` the one
+/// before (its `a` above 0 once written), `now` the frame's.
+#[cfg(test)]
+fn next_mean(was: [f32; 4], now: [f32; 3], follow: f32) -> [f32; 3] {
+    if follow < 1.0 && was[3] > 0.0 { std::array::from_fn(|i| was[i] + (now[i] - was[i]) * follow) } else { now }
+}
+
 /// After the title's program of that role, in `list`: `image` is the image
 /// it just wrote (in the unordered-access state), `depth` the scene's depth
 /// it read ([`Role::Resolve`]; readable by compute). Sets the list's view
@@ -495,7 +525,7 @@ pub(crate) fn after(list: &HostList, role: Role, image: &ID3D12Resource, depth: 
     let size = seen.map_or([of.Width as u32, of.Height], |d| [d.Width as u32, d.Height]);
     words[6] = size[0];
     words[7] = size[1];
-    words[8] = 0.04f32.to_bits();
+    words[8] = follow(role == Role::Radiance && !KEPT.load(Ordering::Relaxed)).to_bits();
     words[9] = 4.0f32.to_bits();
     list.keep(&pass.views);
     list.keep(&pass.cells);
@@ -549,14 +579,46 @@ mod tests {
 
     #[test]
     fn settings() {
-        assert_eq!(parse(None), Set::Estimate(SHARE));
-        assert_eq!(parse(Some("")), Set::Off);
-        assert_eq!(parse(Some("off")), Set::Off);
-        assert_eq!(parse(Some("0")), Set::Off);
-        assert_eq!(parse(Some("0.8")), Set::Estimate(0.8));
-        assert_eq!(parse(Some(" 1.8 ")), Set::Estimate(1.8));
-        assert_eq!(parse(Some("constant:0.3")), Set::Constant(0.3));
-        assert_eq!(parse(Some("constant:nan")), Set::Off);
+        assert_eq!(parse(None, true), Set::Estimate(SHARE));
+        assert_eq!(parse(Some(""), true), Set::Off);
+        assert_eq!(parse(Some("off"), true), Set::Off);
+        assert_eq!(parse(Some("0"), true), Set::Off);
+        assert_eq!(parse(Some("0.8"), true), Set::Estimate(0.8));
+        assert_eq!(parse(Some(" 1.8 "), true), Set::Estimate(1.8));
+        assert_eq!(parse(Some("constant:0.3"), true), Set::Constant(0.3));
+        assert_eq!(parse(Some("constant:nan"), true), Set::Off);
+    }
+
+    /// Off by default on cards other than NVIDIA's (untested there); a value
+    /// turns it on.
+    #[test]
+    fn on_by_default_on_nvidia_only() {
+        assert_eq!(parse(None, false), Set::Off);
+        assert_eq!(parse(Some("1.8"), false), Set::Estimate(1.8));
+        assert_eq!(parse(Some("constant:0.3"), false), Set::Constant(0.3));
+    }
+
+    #[test]
+    fn shade_takes_finite_values_in_range_only() {
+        assert_eq!(parse_shade(""), [1.0, 0.6]);
+        assert_eq!(parse_shade("0.5, 1.2"), [0.5, 1.2]);
+        assert_eq!(parse_shade("0,0.6"), [0.0, 0.6]);
+        assert_eq!(parse_shade("NaN,inf"), [1.0, 0.6]);
+        assert_eq!(parse_shade("-1,-0.5"), [1.0, 0.6]);
+        assert_eq!(parse_shade("2,0"), [2.0, 0.6]);
+        assert_eq!(parse_shade("9,99"), [1.0, 0.6]);
+        assert_eq!(parse_shade("x,2"), [1.0, 2.0]);
+    }
+
+    /// The first mean takes the frame's light alone, whatever the new
+    /// buffer held (here NaN, and a positive `a` as if written).
+    #[test]
+    fn first_mean_ignores_the_new_buffer() {
+        let garbage = [f32::NAN, f32::INFINITY, -5.0, 1.0];
+        assert_eq!(next_mean(garbage, [0.2, 0.3, 0.4], follow(true)), [0.2, 0.3, 0.4]);
+        let was = [1.0, 1.0, 1.0, 1.0];
+        let after = next_mean(was, [0.0, 0.0, 0.0], follow(false));
+        assert!(after.iter().all(|v| (v - 0.96).abs() < 1e-6));
     }
 
     #[test]
