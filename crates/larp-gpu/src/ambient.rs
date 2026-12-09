@@ -624,7 +624,11 @@ pub(crate) fn after(list: &HostList, role: Role, image: &ID3D12Resource, depth: 
     if let Some(depth) = depth {
         list.keep(depth);
     }
-    crate::cardzones::mark(list, 0xA3B1_E470, || "layer: the stand-in for the indirect light".into());
+    // Reflections apart, so their own cost shows (`LARP_CARD_TIMES`).
+    match role {
+        Role::Miss => crate::cardzones::mark(list, 0xA3B1_E480, || "layer: the stand-in for reflections".into()),
+        _ => crate::cardzones::mark(list, 0xA3B1_E470, || "layer: the stand-in for the indirect light".into()),
+    }
     let l = &list.list;
     // SAFETY: an open list; slots of our heap, the pair not reused while
     // the frames in flight can read it; the title's program has just used
