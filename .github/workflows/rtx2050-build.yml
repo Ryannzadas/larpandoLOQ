@@ -3,18 +3,28 @@ name: RTX 2050 4GB Fork Build
 on:
   push:
     branches: [rtx2050-4gb]
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish a GitHub Release with larpandoLOQ-pack.zip"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (e.g. v0.1.0-loq), used when create_release=true"
+        type: string
+        default: ""
 
 concurrency:
   group: rtx2050-build-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-and-test:
-    name: Test & Build Alder Lake / RTX 2050 4GB Release
+    name: Test & Build larpandoLOQ (x86-64-v3 + Launcher)
     runs-on: windows-latest
     env:
       CARGO_TERM_COLOR: always
@@ -31,6 +41,16 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            launcher -> launcher/target
+
+      - name: Run launcher unit tests
+        run: cargo test --manifest-path launcher/Cargo.toml
+
+      - name: Build larpandoLOQ Launcher (native egui)
+        run: cargo build --release --manifest-path launcher/Cargo.toml
 
       - name: Run workspace unit tests
         run: cargo test --workspace
@@ -41,26 +61,52 @@ jobs:
       - name: Check diagnostics feature build
         run: cargo check --workspace --features diagnostics
 
-      - name: Build Alder Lake optimized release binary
+      - name: Build x86-64-v3 (AVX2/FMA/BMI2) optimized release binary
         env:
-          LARP_BUILD: rtx2050-4gb
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-cpu=alderlake"
+          LARP_BUILD: larpandoLOQ-rtx2050-4gb
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-cpu=x86-64-v3"
           CARGO_PROFILE_RELEASE_LTO: "fat"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: cargo build --release --target x86_64-pc-windows-msvc -p larp
 
-      - name: Package larp.exe and shader-replace
+      - name: Package larpandoLOQ-pack (launcher + larp.exe + shader-replace)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist\shader-replace | Out-Null
-          Copy-Item target\x86_64-pc-windows-msvc\release\larp.exe dist\larp.exe
-          Copy-Item target\shader-replace\* dist\shader-replace\ -Recurse -Force
-          Get-FileHash dist\larp.exe -Algorithm SHA256 | Format-List
+          New-Item -ItemType Directory -Force dist\bin\shader-replace | Out-Null
+          Copy-Item launcher\target\release\larpandoLOQ-launcher.exe dist\larpandoLOQ-launcher.exe
+          Copy-Item launcher\README-AMIGOS.txt dist\README-AMIGOS.txt
+          Copy-Item target\x86_64-pc-windows-msvc\release\larp.exe dist\bin\larp.exe
+          Copy-Item target\shader-replace\* dist\bin\shader-replace\ -Recurse -Force
+          $sha = (git rev-parse HEAD).Trim()
+          $exeHash = (Get-FileHash dist\bin\larp.exe -Algorithm SHA256).Hash
+          $launcherHash = (Get-FileHash dist\larpandoLOQ-launcher.exe -Algorithm SHA256).Hash
+          @(
+            "larpandoLOQ rtx2050-4gb - Windows NVIDIA (x86-64-v3 AVX2 fat-LTO + Launcher)"
+            "Fork: https://github.com/Ryannzadas/larpandoLOQ (branch rtx2050-4gb)"
+            "Commit: $sha"
+            "larp.exe SHA-256: $exeHash"
+            "larpandoLOQ-launcher.exe SHA-256: $launcherHash"
+          ) | Set-Content -Encoding UTF8 dist\BUILD.txt
+          Compress-Archive -Path dist\* -DestinationPath larpandoLOQ-pack.zip -Force
+          Get-FileHash larpandoLOQ-pack.zip, dist\bin\larp.exe, dist\larpandoLOQ-launcher.exe -Algorithm SHA256 | Format-Table -AutoSize
 
-      - name: Upload RTX 2050 4GB build artifact
+      - name: Upload larpandoLOQ build artifact
         uses: actions/upload-artifact@v4
         with:
           name: larp-rtx2050-4gb
-          path: dist/
+          path: |
+            dist/
+            larpandoLOQ-pack.zip
           retention-days: 14
           if-no-files-found: error
+
+      - name: Publish GitHub Release (on tag or manual request)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true && inputs.release_tag != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "${{ inputs.release_tag }}" }
+          gh release create $tag larpandoLOQ-pack.zip `
+            --title "larpandoLOQ $tag (RTX 2050 / LOQ 4GB + Launcher)" `
+            --notes "Pacote pronto do larpandoLOQ com launcher nativo (larpandoLOQ-launcher.exe), modo Sem RT com stand-ins (#1918/#3083/#3084/#4576), pack 4 GB VRAM e otimizacoes Cache:NONE (#3746/#2606/#2640/#1881). Extraia fora do OneDrive e abra o launcher!"
