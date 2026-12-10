@@ -3,6 +3,9 @@ name: RTX 2050 4GB Fork Build
 on:
   push:
     branches: [rtx2050-4gb]
+    paths-ignore:
+      - "launcher/**"
+      - ".github/workflows/launcher-build.yml"
     tags: ["v*"]
   workflow_dispatch:
     inputs:

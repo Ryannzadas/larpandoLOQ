@@ -1,0 +1,59 @@
+name: larpandoLOQ Launcher Fast Build
+
+on:
+  push:
+    branches: [rtx2050-4gb]
+    paths:
+      - "launcher/**"
+      - ".github/workflows/launcher-build.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: launcher-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-launcher:
+    name: Test & Build larpandoLOQ-launcher.exe
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache launcher Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher -> launcher/target
+          prefix-key: launcher-v1
+
+      - name: Run launcher unit tests
+        run: cargo test --manifest-path launcher/Cargo.toml
+
+      - name: Build release larpandoLOQ-launcher.exe
+        run: cargo build --release --manifest-path launcher/Cargo.toml
+
+      - name: Package launcher artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-launcher | Out-Null
+          Copy-Item launcher\target\release\larpandoLOQ-launcher.exe dist-launcher\larpandoLOQ-launcher.exe
+          Copy-Item launcher\README-AMIGOS.txt dist-launcher\README-AMIGOS.txt
+          Get-FileHash dist-launcher\larpandoLOQ-launcher.exe -Algorithm SHA256 | Format-List
+
+      - name: Upload launcher artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: larpandoLOQ-launcher
+          path: dist-launcher/
+          retention-days: 14
+          if-no-files-found: error

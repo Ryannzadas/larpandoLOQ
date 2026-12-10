@@ -226,6 +226,23 @@ fn disk_free_gb(_path: &Path) -> f64 {
     0.0
 }
 
+/// Returns the last `max_lines` lines of the active or most recent play log for the UI log viewer.
+pub fn tail_latest_play_log(root: &Path, max_lines: usize) -> String {
+    let err_log = root.join("logs").join("play.log.err");
+    let main_log = root.join("logs").join("play.log");
+    let text = if err_log.metadata().map(|m| m.len()).unwrap_or(0) > 256 {
+        fs::read_to_string(&err_log).ok()
+    } else {
+        fs::read_to_string(&main_log).ok()
+    };
+    let Some(text) = text else {
+        return "Nenhum log encontrado ainda em logs\\play.log.".into();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
+}
+
 /// Parses gameplay FPS / VRAM summary from `logs/play.log` (or live `logs/play.log.err`).
 pub fn parse_latest_play_log(root: &Path) -> Option<PlayLogSummary> {
     let err_log = root.join("logs").join("play.log.err");

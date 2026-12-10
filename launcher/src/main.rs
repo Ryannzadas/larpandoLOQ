@@ -4,17 +4,20 @@ mod config;
 mod hardware;
 mod profiles;
 mod runner;
+mod theme;
 mod ui;
 mod updater;
 
 use eframe::egui;
+use std::sync::Arc;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("larpandoLOQ Launcher")
-            .with_inner_size([960.0, 680.0])
-            .with_min_inner_size([840.0, 580.0]),
+            .with_icon(Arc::new(theme::build_app_icon()))
+            .with_inner_size([1020.0, 700.0])
+            .with_min_inner_size([880.0, 600.0]),
         ..Default::default()
     };
 
