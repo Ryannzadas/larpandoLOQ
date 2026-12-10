@@ -4524,7 +4524,7 @@ impl State {
                 })
         };
         let (at, format) = match role {
-            Role::Resolve => (LIGHT, LIGHT_FORMAT),
+            Role::Resolve => (p.stages.first().map_or(LIGHT, |s| crate::ambient::light_at(&s.shader.container)), LIGHT_FORMAT),
             Role::Radiance => (RADIANCE, RADIANCE_FORMAT),
             Role::Miss => (MISS_LIGHT, RADIANCE_FORMAT),
         };
