@@ -641,18 +641,18 @@ impl LauncherApp {
             theme::kpi_tile(ui, tile_w, LOQ_PURPLE, "Sistema & SSD", &sys_val, &sys_sub, None);
 
             let warns = self.warning_count();
-            let (health_col, health_val, health_sub) = if self.snap.is_none() {
-                (TEXT_DIM, "...".into(), "Verificando".into())
+            let (health_col, health_val, health_sub): (Color32, String, &str) = if self.snap.is_none() {
+                (TEXT_DIM, "...".to_string(), "Verificando")
             } else if warns == 0 {
-                (OK_GREEN, "Otimizado".into(), "0 alertas no Windows".into())
+                (OK_GREEN, "Otimizado".to_string(), "0 alertas no Windows")
             } else {
                 (
                     WARN_AMBER,
                     format!("{warns} alerta{}", if warns > 1 { "s" } else { "" }),
-                    "Veja abaixo ou em Setup".into(),
+                    "Veja abaixo ou em Setup",
                 )
             };
-            theme::kpi_tile(ui, tile_w, health_col, "Saúde do Setup", &health_val, &health_sub, None);
+            theme::kpi_tile(ui, tile_w, health_col, "Saúde do Setup", &health_val, health_sub, None);
         });
 
         ui.add_space(16.0);
