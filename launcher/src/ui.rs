@@ -465,7 +465,7 @@ impl eframe::App for LauncherApp {
 
         // 3. Main Content Panel
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG_BASE).inner_margin(Margin::symmetric(28, 22)))
+            .frame(egui::Frame::new().fill(BG_BASE).inner_margin(Margin::symmetric(28, 18)))
             .show(ctx, |ui| {
                 if let Some((col, msg)) = self.status_banner.clone() {
                     let bg = if col == OK_GREEN {
@@ -526,7 +526,7 @@ impl LauncherApp {
             .color(TEXT_SECONDARY),
         );
 
-        ui.add_space(18.0);
+        ui.add_space(12.0);
 
         ui.horizontal(|ui| {
             ui.label(
@@ -566,7 +566,7 @@ impl LauncherApp {
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(3))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             for (prof, label) in [
                                 (ConsoleProfile::SeriesS, "Series S"),
@@ -777,9 +777,8 @@ impl LauncherApp {
             let _ = self.save_config();
         }
 
-        ui.add_space(16.0);
-
         // Compact 1-line Hardware & Runtime Telemetry Strip (just like Vodka!)
+        ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(14.0, 6.0);
 

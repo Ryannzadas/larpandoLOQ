@@ -16,8 +16,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("larpandoLOQ Launcher")
             .with_icon(Arc::new(theme::build_app_icon()))
-            .with_inner_size([1020.0, 700.0])
-            .with_min_inner_size([880.0, 600.0]),
+            .with_inner_size([1030.0, 736.0])
+            .with_min_inner_size([880.0, 620.0]),
         ..Default::default()
     };
 

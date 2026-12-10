@@ -363,7 +363,7 @@ pub fn segmented_strings(ui: &mut Ui, current: &mut String, options: &[(&str, &s
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for &(val, label) in options {
                     let selected = current.eq_ignore_ascii_case(val);
@@ -393,7 +393,7 @@ pub fn segmented_u32(ui: &mut Ui, current: &mut u32, options: &[(u32, &str)]) ->
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for &(val, label) in options {
                     let selected = *current == val;
@@ -416,7 +416,7 @@ pub fn segmented_u32(ui: &mut Ui, current: &mut u32, options: &[(u32, &str)]) ->
 
 /// Clean quick-settings row: Title + Subtitle on the left, interactive controls right-aligned.
 pub fn setting_row(ui: &mut Ui, title: &str, subtitle: &str, right_controls: impl FnOnce(&mut Ui)) {
-    ui.add_space(7.0);
+    ui.add_space(5.0);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -425,7 +425,7 @@ pub fn setting_row(ui: &mut Ui, title: &str, subtitle: &str, right_controls: imp
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right_controls);
     });
-    ui.add_space(7.0);
+    ui.add_space(5.0);
 }
 
 /// Paints a small crisp play icon inside a button label area (used by the bottom CTA).
