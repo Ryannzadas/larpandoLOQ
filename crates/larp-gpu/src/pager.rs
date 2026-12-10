@@ -1190,9 +1190,9 @@ impl RefusalKind {
 }
 
 /// Consecutive refusals on one thread without a matching [`free_map`] signal
-/// before parking; short bursts (e.g. probing candidate LOD/mip sizes) return
-/// immediately with zero wait.
-const REFUSAL_SPIN_THRESHOLD: u32 = 16;
+/// before parking; short bursts (e.g. probing candidate LOD/mip sizes or scanning
+/// pending streaming requests) return immediately with zero wait.
+const REFUSAL_SPIN_THRESHOLD: u32 = 64;
 /// Upper bound on a single refusal park if no matching [`free_map`] arrives sooner.
 const REFUSAL_BACKOFF: Duration = Duration::from_millis(1);
 
@@ -1264,7 +1264,15 @@ fn backoff_refusal_with_hook(kind: RefusalKind, backoff: Duration, on_enter_wait
             false
         } else {
             spin.streak = spin.streak.saturating_add(1);
-            spin.streak > REFUSAL_SPIN_THRESHOLD
+            if spin.streak > REFUSAL_SPIN_THRESHOLD {
+                // Park periodically (once per `REFUSAL_SPIN_THRESHOLD` refusals) rather
+                // than on every subsequent call so a full pool still throttles spin CPU
+                // without freezing the title's streaming sweep (~2 ms/call on Windows).
+                spin.streak = 0;
+                true
+            } else {
+                false
+            }
         }
     });
     REFUSAL_SPIN_ACTIVE.set(true);
@@ -2252,6 +2260,20 @@ mod tests {
         backoff_refusal_with(RefusalKind::Budget, Duration::from_millis(60));
         let waited = wait_start.elapsed();
         assert!(waited >= Duration::from_millis(35), "timeout path must park until backoff expires (waited {waited:?})");
+
+        // After parking once, the next `REFUSAL_SPIN_THRESHOLD` refusals return promptly
+        // (periodic backoff) so a full pool never freezes a streaming sweep on every call.
+        let t3 = Instant::now();
+        for _ in 0..REFUSAL_SPIN_THRESHOLD {
+            backoff_refusal_with(RefusalKind::Budget, Duration::from_millis(200));
+        }
+        assert!(t3.elapsed() < Duration::from_millis(50), "post-park burst must not sleep on every refusal");
+
+        // The following refusal parks again so sustained spin-loops stay throttled.
+        let wait_start2 = Instant::now();
+        backoff_refusal_with(RefusalKind::Budget, Duration::from_millis(60));
+        let waited2 = wait_start2.elapsed();
+        assert!(waited2 >= Duration::from_millis(35), "sustained spin must park periodically (waited {waited2:?})");
         assert_all_waiters_zero();
     }
 

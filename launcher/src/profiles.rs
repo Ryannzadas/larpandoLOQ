@@ -28,10 +28,10 @@ impl HardwarePreset {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Loq4GbTurboNoRt => {
-                "Ideal p/ RTX 2050 / 3050 4 GB: desliga RT (stand-in 1660), 720p DLSS Perf + MVFG 2x, stream 2200 MB, draw calls otimizados."
+                "Ideal p/ RTX 2050 / 3050 4 GB: desliga RT (stand-in 1660), 720p DLSS Perf + MVFG 2x, stream 2700 MB, draw calls otimizados."
             }
             Self::Loq4GbWithRt => {
-                "Mantém Ray Tracing ligado em 4 GB VRAM com cópias de shadow na RAM L0, stream 2200 MB e 720p DLSS Perf + MVFG 2x."
+                "Mantém Ray Tracing ligado em 4 GB VRAM com cópias de shadow na RAM L0, stream 2600 MB e 720p DLSS Perf + MVFG 2x."
             }
             Self::Laptop6Gb => {
                 "Para placas de 6 GB (RTX 3050 6 GB / 4050): 1080p DLSS Balanced, RT ligado, texturas -1 nível, stream 3000 MB."
@@ -64,7 +64,7 @@ impl HardwarePreset {
         match self {
             Self::Loq4GbTurboNoRt => {
                 cfg.console = ConsoleProfile::SeriesS;
-                cfg.stream_budget_mb = 2200;
+                cfg.stream_budget_mb = 2700;
                 cfg.ray_tracing = false;
                 cfg.resolution = "1280x720".into();
                 cfg.upscaler = "dlss".into();
@@ -83,7 +83,7 @@ impl HardwarePreset {
             }
             Self::Loq4GbWithRt => {
                 cfg.console = ConsoleProfile::SeriesS;
-                cfg.stream_budget_mb = 2200;
+                cfg.stream_budget_mb = 2600;
                 cfg.ray_tracing = true;
                 cfg.resolution = "1280x720".into();
                 cfg.upscaler = "dlss".into();
