@@ -132,6 +132,18 @@ pub const STREAMING_PAUSE: u8 = 1 << 1;
 /// Minimum budget raised past what a loaned hand-out needs during a streaming pause.
 const LOAN_STEP: u64 = 64 << 20;
 
+/// Maximum temporary emergency loan above `LOWERED` during a scripted streaming
+/// pause when DXGI `card_room_mb == 0` (the normal gameplay state on 4-6 GB cards
+/// where active VRAM exceeds DXGI's conservative target). Refusing all loans when
+/// `used == lowered` causes a fatal `+0x2279daa` streaming-deadlock INT3; lending
+/// up to this cushion in `LOAN_STEP` increments lets the prestream finish and is
+/// repaid by `settle()` as soon as `STREAMING_PAUSE` clears.
+const PAUSE_EMERGENCY_LOAN: u64 = 1024 << 20;
+
+/// Windows commit headroom kept in reserve before trimming the emergency
+/// streaming-pause loan.
+const PAUSE_COMMIT_RESERVE: u64 = 256 << 20;
+
 /// Minimum automatic stream budget on small (< 10 GiB) cards: below ~2400 MiB
 /// the title starves UI/weapon-wheel textures or black-screens at boot (#5425).
 const AUTO_STREAM_BUDGET_FLOOR: u64 = 2400 << 20;
@@ -452,8 +464,10 @@ impl Locked {
             return ceiling;
         }
         let used = self.used();
-        let floor = pause_floor(LOWERED.load(Relaxed));
-        let fresh = loan_ceiling(used, OWN.load(Relaxed), Some(room)).max(floor);
+        let lowered = LOWERED.load(Relaxed);
+        let own = OWN.load(Relaxed);
+        let floor = pause_loan_floor(lowered, own, crate::host::available_commit_bytes());
+        let fresh = loan_ceiling(used, own, Some(room)).max(floor);
         let ceiling = if ceiling == 0 { fresh } else { ceiling.min(fresh).max(used).max(floor) };
         CEILING.store(ceiling, Relaxed);
         CEILING_LOOK.store(look, Relaxed);
@@ -511,10 +525,9 @@ impl Locked {
             if held < lowered && PAUSE_SAID.fetch_or(SAID_HELD, Relaxed) & SAID_HELD == 0 {
                 tracing::info!(
                     card_room_mb = mb(room),
-                    "streamed memory: streaming pause with {} MB in use: holding budget at {} MB (floor {} MB of {} MB)",
+                    "streamed memory: streaming pause with {} MB in use: holding budget at {} MB (of {} MB)",
                     mb(used),
                     mb(held),
-                    mb(pause_floor(lowered)),
                     mb(lowered)
                 );
             }
@@ -530,12 +543,24 @@ enum Pause {
     Held { ceiling: u64, room: u64 },
 }
 
-/// Floor on the pause budget during streaming pauses on low-VRAM cards: when DXGI
-/// room-under-target is already 0 at boot (4 GB cards, #5425), slashing the budget
-/// down to `used` (~600 MB) triggers a refusal storm and `+0x2279daa` INT3 crash.
-/// Holding at least 3/4 of the lowered budget lets the pause finish cleanly.
-fn pause_floor(lowered: u64) -> u64 {
-    ((lowered / 4) * 3) & !0xFFFF
+/// Floor on the pause loan ceiling during scripted streaming pauses on low-VRAM
+/// cards. When DXGI room-under-target is 0 (normal on 4 GB cards at both boot
+/// [#5425] and steady gameplay), holding only `used` or `3/4 * lowered` blocks
+/// mandatory prestream loads once `used` nears `lowered` and triggers a fatal
+/// `+0x2279daa` INT3 deadlock. Never slashes below `lowered` and grants a
+/// bounded emergency loan cushion (up to `PAUSE_EMERGENCY_LOAN`, clamped to
+/// `own` and available Windows commit headroom minus `PAUSE_COMMIT_RESERVE`)
+/// that `settle()` repays back to `lowered` once `STREAMING_PAUSE` clears.
+fn pause_loan_floor(lowered: u64, own: u64, avail_commit: Option<u64>) -> u64 {
+    if lowered == 0 {
+        return 0;
+    }
+    let cushion = match avail_commit {
+        Some(avail) => avail.saturating_sub(PAUSE_COMMIT_RESERVE).min(PAUSE_EMERGENCY_LOAN),
+        None => PAUSE_EMERGENCY_LOAN / 2,
+    };
+    let cap = if own != 0 { own } else { u64::MAX };
+    lowered.saturating_add(cushion).min(cap) & !0xFFFF
 }
 
 fn loan(used: u64, asked: u64, budget: u64, ceiling: u64) -> Option<u64> {
@@ -1985,11 +2010,28 @@ mod tests {
     #[test]
     fn streaming_pause_lending_and_4gb_floor_prevent_starvation() {
         const MIB: u64 = 1 << 20;
-        assert_eq!(pause_floor(2400 * MIB), 1800 * MIB);
+        // With plenty of commit headroom, a streaming pause never slashes below
+        // `lowered` and allows up to `PAUSE_EMERGENCY_LOAN` above it (clamped to `own`).
+        assert_eq!(pause_loan_floor(2200 * MIB, 3977 * MIB, Some(2048 * MIB)), 3224 * MIB);
+        // Tight commit headroom trims the emergency loan while keeping `lowered`.
+        assert_eq!(pause_loan_floor(2200 * MIB, 3977 * MIB, Some(600 * MIB)), 2544 * MIB);
+        assert_eq!(pause_loan_floor(2200 * MIB, 3977 * MIB, Some(200 * MIB)), 2200 * MIB);
+        // Unknown commit falls back to half the emergency loan, never exceeding `own`.
+        assert_eq!(pause_loan_floor(2200 * MIB, 3977 * MIB, None), 2712 * MIB);
+        assert_eq!(pause_loan_floor(3600 * MIB, 3977 * MIB, Some(4096 * MIB)), 3977 * MIB);
+        // Exact RTX 2050 crash state: `used == 2199 MiB` of `2200 MiB`, `card_room == 0`,
+        // `avail_commit == 1338 MiB` -> emergency loan unblocks the scripted prestream.
+        let crash_ceiling = loan_ceiling(2199 * MIB, 3977 * MIB, Some(0))
+            .max(pause_loan_floor(2200 * MIB, 3977 * MIB, Some(1338 * MIB)));
+        assert_eq!(crash_ceiling, 3224 * MIB);
+        assert_eq!(loan(2199 * MIB, 16 * MIB, 2200 * MIB, crash_ceiling), Some(2279 * MIB));
+        // Boot state (#5425): `used == 631 MiB`, `card_room == 0` stays above `lowered`.
+        let boot_ceiling = loan_ceiling(631 * MIB, 3977 * MIB, Some(0))
+            .max(pause_loan_floor(2400 * MIB, 3977 * MIB, Some(4096 * MIB)));
+        assert_eq!(boot_ceiling, 3424 * MIB);
         assert_eq!(loan(2000 * MIB, 4 * MIB, 2000 * MIB, 3977 * MIB), Some(2068 * MIB));
         assert_eq!(loan(3975 * MIB, 4 * MIB, 3975 * MIB, 3977 * MIB), None);
         assert_eq!(loan_ceiling(1500 * MIB, 3977 * MIB, Some(500 * MIB)), 2000 * MIB);
-        assert_eq!(loan_ceiling(631 * MIB, 3977 * MIB, Some(0)).max(pause_floor(2400 * MIB)), 1800 * MIB);
         assert_eq!(repaid(3000 * MIB, 2400 * MIB, 2500 * MIB), 2500 * MIB);
         assert_eq!(repaid(3000 * MIB, 2400 * MIB, 1800 * MIB), 2400 * MIB);
     }
