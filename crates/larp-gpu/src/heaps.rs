@@ -77,10 +77,9 @@ fn card_heap_bytes() -> u64 {
     *BYTES.get_or_init(|| {
         let dedicated = crate::host::host_if_initialized().map_or(0, |h| h.adapter_memory());
         let effective = match (dedicated, crate::cardmem::asked()) {
-            (d, Some(b)) if d > 0 => d.min(b),
             (0, Some(b)) => b,
+            (d, Some(b)) => d.min(b),
             (d, None) => d,
-            (0, None) => 0,
         };
         card_heap_bytes_for(effective)
     })

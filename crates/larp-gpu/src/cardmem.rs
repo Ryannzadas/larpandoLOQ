@@ -116,10 +116,9 @@ pub(crate) fn is_ultra_low_vram() -> bool {
     *ULTRA.get_or_init(|| {
         let dedicated = crate::host::host_if_initialized().map_or(0, |h| h.adapter_memory());
         let effective = match (dedicated, asked()) {
-            (d, Some(b)) if d > 0 => d.min(b),
             (0, Some(b)) => b,
+            (d, Some(b)) => d.min(b),
             (d, None) => d,
-            (0, None) => 0,
         };
         effective > 0 && effective <= (5 << 30)
     })
