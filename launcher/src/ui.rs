@@ -566,11 +566,12 @@ impl LauncherApp {
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(3))
                     .show(ui, |ui| {
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
+                            // Inside right-to-left row, draw Series X first so left-to-right reads `Series S | Series X`.
                             for (prof, label) in [
-                                (ConsoleProfile::SeriesS, "Series S"),
                                 (ConsoleProfile::SeriesX, "Series X"),
+                                (ConsoleProfile::SeriesS, "Series S"),
                             ] {
                                 let sel = self.cfg.console == prof;
                                 let btn = egui::Button::new(

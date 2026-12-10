@@ -363,9 +363,10 @@ pub fn segmented_strings(ui: &mut Ui, current: &mut String, options: &[(&str, &s
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for &(val, label) in options {
+                let mut draw_opt = |val: &str, label: &str| {
                     let selected = current.eq_ignore_ascii_case(val);
                     let fill = if selected { LOQ_RED } else { Color32::TRANSPARENT };
                     let text_col = if selected { Color32::WHITE } else { TEXT_SECONDARY };
@@ -377,6 +378,15 @@ pub fn segmented_strings(ui: &mut Ui, current: &mut String, options: &[(&str, &s
                     if ui.add(btn).clicked() && !selected {
                         *current = val.to_string();
                         changed = true;
+                    }
+                };
+                if rtl {
+                    for &(val, label) in options.iter().rev() {
+                        draw_opt(val, label);
+                    }
+                } else {
+                    for &(val, label) in options {
+                        draw_opt(val, label);
                     }
                 }
             });
@@ -393,9 +403,10 @@ pub fn segmented_u32(ui: &mut Ui, current: &mut u32, options: &[(u32, &str)]) ->
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for &(val, label) in options {
+                let mut draw_opt = |val: u32, label: &str| {
                     let selected = *current == val;
                     let fill = if selected { LOQ_RED } else { Color32::TRANSPARENT };
                     let text_col = if selected { Color32::WHITE } else { TEXT_SECONDARY };
@@ -407,6 +418,15 @@ pub fn segmented_u32(ui: &mut Ui, current: &mut u32, options: &[(u32, &str)]) ->
                     if ui.add(btn).clicked() && !selected {
                         *current = val;
                         changed = true;
+                    }
+                };
+                if rtl {
+                    for &(val, label) in options.iter().rev() {
+                        draw_opt(val, label);
+                    }
+                } else {
+                    for &(val, label) in options {
+                        draw_opt(val, label);
                     }
                 }
             });
