@@ -1614,7 +1614,7 @@ mod tests {
 
     fn opt_with_title(key: &str, title: f64) -> Opt {
         let def = SETTINGS.iter().find(|s| s.key == key).expect("setting exists");
-        Opt { def, wanted: None, running: None, queued: None, title: Some(title), env: None }
+        Opt { def, wanted: None, running: None, queued: None, title: Some(title), env: None, host: None }
     }
 
     #[test]
