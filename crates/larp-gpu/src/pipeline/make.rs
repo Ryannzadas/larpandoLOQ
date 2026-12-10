@@ -179,22 +179,20 @@ impl Pending {
         // are also kept resident unless opted out or Windows commit headroom is low.
         let compute = self.computes();
         let keep_drawn = !compute && keep_drawn_pipeline(&self.key);
-        // Loading draw history for the first time can publish a commit pause.
+        // Loading draw history for the first time can publish a commit or VRAM pause.
         let commit_low = DRAWN_COMMIT_LOW.load(Ordering::Relaxed);
-        // A quad mask variant is kept once made, under the same commit
-        // guard as the drawn ones: the runs list a few hundred
-        // (`super::created::note_quad`) and make them while the title is
-        // held; released there, each was made again at its first draw, and
-        // drawn whole with its base pipeline until then ([`ready`]), which
-        // shows (dithered clouds flickering).
-        let keep_quad = !compute && keeps_quad_variant(self.base.is_some(), commit_low);
+        let vram_low = DRAWN_VRAM_LOW.load(Ordering::Relaxed);
+        let memory_low = commit_low || vram_low;
+        // A quad mask variant is kept once made, under the same commit and VRAM
+        // guards as the drawn ones.
+        let keep_quad = !compute && keeps_quad_variant(self.base.is_some(), commit_low, vram_low);
         // One the title created during its world's load (`LARP_KEEP_WORLD_LOAD`)
         // is made and kept too, as if a draw had asked for it, under the same
-        // commit guard as the drawn ones and the quad mask variants.
-        let world = !compute && kept_under_commit_guard(self.world.load(Ordering::Relaxed), commit_low);
+        // memory guards as the drawn ones and the quad mask variants.
+        let world = !compute && kept_under_commit_guard(self.world.load(Ordering::Relaxed), memory_low);
         let always_keep = compute || keep_graphics_pipelines();
         let guarded = keep_drawn || keep_quad || world;
-        let keep_resident = always_keep || kept_under_commit_guard(guarded, commit_low);
+        let keep_resident = always_keep || kept_under_commit_guard(guarded, memory_low);
         let warming = self.needs_blob_only(keep_resident);
         // A pipeline made only for its blob, whose blob the warm manifest
         // names and is on disk, is passed over without being described
@@ -255,7 +253,8 @@ impl Pending {
         // A draw that asked meanwhile still wins under the queue lock in release_if_unasked.
         let keep_finished = always_keep
             || (made.is_some()
-                && retain_built_graphics(guarded, &GUARDED_BUILDS, &DRAWN_COMMIT_LOW, refresh_drawn_commit_guard));
+                && retain_built_graphics(guarded, &GUARDED_BUILDS, &DRAWN_COMMIT_LOW, refresh_drawn_guards)
+                && !DRAWN_VRAM_LOW.load(Ordering::Relaxed));
         if made.is_none() || !self.release_if_unasked(keep_finished) {
             if world && keep_finished && made.is_some() {
                 WORLD_LOAD_KEPT.fetch_add(1, Ordering::Relaxed);
@@ -497,15 +496,79 @@ fn refresh_drawn_commit_guard() {
     }
 }
 
+static DRAWN_VRAM_LOW: AtomicBool = AtomicBool::new(false);
+
+fn drawn_vram_pressure(used: u64, target: u64) -> bool {
+    used >= target
+}
+
+fn drawn_vram_guard_trips(figures: Option<crate::cardmem::Figures>) -> bool {
+    figures.is_some_and(|f| f.budget != 0 && drawn_vram_pressure(f.used, f.target()))
+}
+
+fn refresh_drawn_vram_guard() {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if DRAWN_VRAM_LOW.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(f) = crate::cardmem::figures().filter(|f| f.budget != 0)
+        && drawn_vram_guard_trips(Some(f))
+    {
+        DRAWN_VRAM_LOW.store(true, Ordering::Relaxed);
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                used_mib = f.used >> 20,
+                budget_mib = f.budget >> 20,
+                target_mib = f.target() >> 20,
+                kept = KEPT_FOR_DRAWS.load(Ordering::Relaxed),
+                "pipelines: card VRAM reached layer target; pausing drawn-pipeline and quad mask variant retention for this launch"
+            );
+        }
+    }
+}
+
+fn refresh_drawn_guards() {
+    refresh_drawn_commit_guard();
+    refresh_drawn_vram_guard();
+}
+
+fn drawn_memory_low() -> bool {
+    DRAWN_COMMIT_LOW.load(Ordering::Relaxed) || DRAWN_VRAM_LOW.load(Ordering::Relaxed)
+}
+
+fn parse_drawn_pipeline_limit(value: Option<&str>) -> Result<Option<u64>, String> {
+    let Some(v) = value.map(str::trim) else { return Ok(None) };
+    if v.is_empty() || ["default", "unlimited", "none"].iter().any(|w| v.eq_ignore_ascii_case(w)) {
+        return Ok(None);
+    }
+    v.parse::<u64>().map(Some).map_err(|_| v.to_owned())
+}
+
+fn drawn_pipeline_limit() -> Option<u64> {
+    static LIMIT: OnceLock<Option<u64>> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let raw = std::env::var("LARP_DRAWN_PIPELINE_LIMIT").ok();
+        match parse_drawn_pipeline_limit(raw.as_deref()) {
+            Ok(limit) => limit,
+            Err(bad) => {
+                tracing::warn!(value = %bad, "pipelines: LARP_DRAWN_PIPELINE_LIMIT is not a count; no limit");
+                None
+            }
+        }
+    })
+}
+
 fn drawn_before(key: &str) -> bool {
     static DRAWN: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
     DRAWN
         .get_or_init(|| {
-            refresh_drawn_commit_guard();
+            refresh_drawn_guards();
             let drawn = super::created::drawn();
+            let limit = drawn_pipeline_limit();
             tracing::info!(
                 count = drawn.len(),
-                "pipelines: graphics pipelines draws asked for in earlier runs are kept resident (LARP_KEEP_DRAWN_PIPELINES=0 to disable)"
+                limit = limit.map_or_else(|| "none".to_owned(), |n| n.to_string()),
+                "pipelines: graphics pipelines draws asked for in earlier runs are kept resident while Windows commit and VRAM have room (LARP_KEEP_DRAWN_PIPELINES=0 to disable, LARP_DRAWN_PIPELINE_LIMIT to cap)"
             );
             drawn
         })
@@ -559,8 +622,8 @@ fn forget_described() {
 /// Windows commit headroom fell below the drawn-pipeline floor
 /// ([`refresh_drawn_commit_guard`]), which pauses this retention as it does
 /// the drawn pipelines'.
-fn keeps_quad_variant(is_quad_variant: bool, commit_low: bool) -> bool {
-    kept_under_commit_guard(is_quad_variant, commit_low)
+fn keeps_quad_variant(is_quad_variant: bool, commit_low: bool, vram_low: bool) -> bool {
+    kept_under_commit_guard(is_quad_variant, commit_low) && !vram_low
 }
 
 /// Whether a pipeline `wanted` resident is kept: not while the Windows
@@ -573,7 +636,10 @@ fn kept_under_commit_guard(wanted: bool, commit_low: bool) -> bool {
 }
 
 fn keep_drawn_pipeline(key: &str) -> bool {
-    keep_drawn_pipelines_enabled() && !DRAWN_COMMIT_LOW.load(Ordering::Relaxed) && drawn_before(key)
+    if !keep_drawn_pipelines_enabled() || drawn_memory_low() || !drawn_before(key) || drawn_memory_low() {
+        return false;
+    }
+    drawn_pipeline_limit().is_none_or(|limit| KEPT_FOR_DRAWS.load(Ordering::Relaxed) < limit)
 }
 
 /// Sets the startup policy before any host pipelines are created.
@@ -1411,9 +1477,9 @@ fn world_load_admits(p: &Pending) -> bool {
     }
     let marked = WORLD_LOAD_MARKED.load(Ordering::Relaxed);
     if marked.is_multiple_of(DRAWN_COMMIT_CHECK_STRIDE) {
-        refresh_drawn_commit_guard();
+        refresh_drawn_guards();
     }
-    if !world_load_may_mark(marked, DRAWN_COMMIT_LOW.load(Ordering::Relaxed)) {
+    if !world_load_may_mark(marked, drawn_memory_low()) {
         return false;
     }
     WORLD_LOAD_MARKED.fetch_add(1, Ordering::Relaxed) < WORLD_LOAD_MAX
@@ -1686,6 +1752,9 @@ fn progress() {
                         refresh_drawn_commit_guard();
                     }
                 }
+            }
+            if !keep_graphics_pipelines() && WAITING.load(Ordering::Relaxed) > 0 {
+                refresh_drawn_vram_guard();
             }
             let waiting = WAITING.load(Ordering::Relaxed);
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
@@ -2968,12 +3037,30 @@ mod tests {
     }
 
     #[test]
-    fn quad_mask_variants_stay_resident_only_while_commit_headroom_holds() {
-        assert!(keeps_quad_variant(true, false));
-        // Low Windows commit headroom pauses their retention, as the drawn pipelines'.
-        assert!(!keeps_quad_variant(true, true));
-        assert!(!keeps_quad_variant(false, false));
-        assert!(!keeps_quad_variant(false, true));
+    fn quad_mask_variants_stay_resident_only_while_commit_and_vram_headroom_hold() {
+        assert!(keeps_quad_variant(true, false, false));
+        // Low Windows commit headroom or VRAM pressure pauses their retention, as the drawn pipelines'.
+        assert!(!keeps_quad_variant(true, true, false));
+        assert!(!keeps_quad_variant(true, false, true));
+        assert!(!keeps_quad_variant(true, true, true));
+        assert!(!keeps_quad_variant(false, false, false));
+        assert!(!keeps_quad_variant(false, true, false));
+        assert!(!keeps_quad_variant(false, false, true));
+        assert!(!keeps_quad_variant(false, true, true));
+    }
+
+    #[test]
+    fn drawn_vram_guard_trips_at_target_and_parses_limit() {
+        let f = crate::cardmem::Figures { budget: 3052 << 20, system: 3052 << 20, used: 0 };
+        let target = f.target();
+        assert!(!drawn_vram_guard_trips(Some(crate::cardmem::Figures { used: target - 1, ..f })));
+        assert!(drawn_vram_guard_trips(Some(crate::cardmem::Figures { used: target, ..f })));
+        assert!(!drawn_vram_guard_trips(None));
+        assert!(!drawn_vram_guard_trips(Some(crate::cardmem::Figures { budget: 0, system: 0, used: 0 })));
+        assert_eq!(parse_drawn_pipeline_limit(None), Ok(None));
+        assert_eq!(parse_drawn_pipeline_limit(Some("default")), Ok(None));
+        assert_eq!(parse_drawn_pipeline_limit(Some("500")), Ok(Some(500)));
+        assert!(parse_drawn_pipeline_limit(Some("bad")).is_err());
     }
 
     #[test]

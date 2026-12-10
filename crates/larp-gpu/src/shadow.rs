@@ -288,13 +288,45 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
     (size / PIECE as u64 + 2) * 16
 }
 
+/// Whether `Class::Placeable` shadow copies (`uploaded_copy`, `card_for`,
+/// `window_mapped_for`) stay in L0 system RAM instead of L1 VRAM.
+/// Defaults ON for ultra-low-VRAM cards (`<= 5 GiB`, e.g. 4 GB RTX 2050/3050);
+/// override with `LARP_LOW_VRAM_COPIES_IN_RAM=0|1` for A/B testing.
+fn copies_in_ram() -> bool {
+    static IN_RAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IN_RAM.get_or_init(|| {
+        let on = match std::env::var("LARP_LOW_VRAM_COPIES_IN_RAM").as_deref().map(str::trim) {
+            Ok("1" | "on" | "true" | "yes") => true,
+            Ok("0" | "off" | "false" | "no") => false,
+            _ => crate::cardmem::is_ultra_low_vram(),
+        };
+        if on {
+            tracing::info!(
+                "host copies: keeping read-only uploaded/mirrored/window copies in L0 system RAM to preserve L1 VRAM \
+                 (LARP_LOW_VRAM_COPIES_IN_RAM=0 to disable)"
+            );
+        }
+        on
+    })
+}
+
+fn card_most() -> u64 {
+    if copies_in_ram() {
+        0
+    } else if crate::cardmem::share_pool() {
+        512 << 20
+    } else {
+        CARD_MOST
+    }
+}
+
 /// A buffer of `size` bytes in the card's memory for a title buffer's
 /// copy, if the copy is to be there: the size is at least [`CARD_LEAST`]
 /// and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
 fn card_for(size: u64) -> Option<ID3D12Resource> {
-    let (least, most) = (CARD_LEAST, CARD_MOST);
-    if size < least || size >= 1 << 30 {
+    let (least, most) = (CARD_LEAST, card_most());
+    if most == 0 || size < least || size >= 1 << 30 {
         return None;
     }
     let host = host()?;
@@ -404,12 +436,27 @@ pub(crate) fn race(kind: usize, what: impl FnOnce() -> String) {
     }
 }
 
+fn window_mapped_most() -> u64 {
+    if copies_in_ram() {
+        0
+    } else if crate::cardmem::share_pool() {
+        1536 << 20
+    } else {
+        WINDOW_MAPPED_MOST
+    }
+}
+
 /// A buffer of `size` bytes in the card's memory that the CPU maps, for a
 /// window, if it is to be there ([`WINDOW_MAPPED_MOST`]).
 fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    let most = window_mapped_most();
+    if most == 0 {
+        MAPPED[2].fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
     let host = host()?;
     let room = crate::cardmem::may_place(size);
-    if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > WINDOW_MAPPED_MOST {
+    if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > most {
         if room {
             MAPPED[0].fetch_sub(size, Ordering::Relaxed);
         }
@@ -2282,7 +2329,12 @@ impl Shadow {
     fn uploaded_copy(object: Arc<crate::bufobj::Object>) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
-        let buffer = host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?;
+        let host = host()?;
+        let buffer = if copies_in_ram() {
+            host.shared_uav_buffer(crate::hostmem::Pool::Copies, size)?
+        } else {
+            host.uav_buffer(crate::hostmem::Pool::Copies, size)?
+        };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };

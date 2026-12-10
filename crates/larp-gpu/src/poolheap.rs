@@ -404,6 +404,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             );
             return Err(Why::NoHeap);
         };
+        crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
         crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         held += desc.SizeInBytes;

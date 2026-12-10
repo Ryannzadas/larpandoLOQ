@@ -1,0 +1,66 @@
+name: RTX 2050 4GB Fork Build
+
+on:
+  push:
+    branches: [rtx2050-4gb]
+  workflow_dispatch:
+
+concurrency:
+  group: rtx2050-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Test & Build Alder Lake / RTX 2050 4GB Release
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+
+      - name: Verify PR #376 Windows PSO blob scoping test
+        run: cargo test -p larp-gpu --lib legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory
+
+      - name: Check diagnostics feature build
+        run: cargo check --workspace --features diagnostics
+
+      - name: Build Alder Lake optimized release binary
+        env:
+          LARP_BUILD: rtx2050-4gb
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-cpu=alderlake"
+          CARGO_PROFILE_RELEASE_LTO: "fat"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+        run: cargo build --release --target x86_64-pc-windows-msvc -p larp
+
+      - name: Package larp.exe and shader-replace
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\shader-replace | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\larp.exe dist\larp.exe
+          Copy-Item target\shader-replace\* dist\shader-replace\ -Recurse -Force
+          Get-FileHash dist\larp.exe -Algorithm SHA256 | Format-List
+
+      - name: Upload RTX 2050 4GB build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: larp-rtx2050-4gb
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
