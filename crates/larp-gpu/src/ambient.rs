@@ -294,7 +294,6 @@ RWTexture2D<float3> reflected : register(u0);
 // Each texel of the reflections' image (half the picture's size): the light
 // the points around send along the reflected direction, as `raise` takes it
 // along the normal; `level` is the share.
-[RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void reflect_light(uint3 at : SV_DispatchThreadID) {
     uint w, h;
