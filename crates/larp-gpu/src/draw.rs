@@ -4501,7 +4501,7 @@ impl State {
                 })
         };
         let (at, format) = match role {
-            Role::Resolve => (LIGHT, LIGHT_FORMAT),
+            Role::Resolve => (p.stages.first().map_or(LIGHT, |s| crate::ambient::light_at(&s.shader.container)), LIGHT_FORMAT),
             Role::Radiance => (RADIANCE, RADIANCE_FORMAT),
         };
         let Some((image, of)) = find(ResourceType::Uav, at, &|d| d.Format == format) else {

@@ -70,6 +70,15 @@ pub(crate) fn role(container: &[u8]) -> Option<Role> {
 /// visible surfaces: root parameter and place in its table, in dwords (as
 /// Victory found them; other places are searched by format and size).
 pub(crate) const LIGHT: (u8, u32) = (1, 176);
+/// [`LIGHT`] in the Series S checkerboard resolve
+/// (`CS_ScreenProbes_TemporalResolve_CB_*`), which writes it further on.
+pub(crate) const LIGHT_CHECKERBOARD: (u8, u32) = (1, 184);
+
+/// Where the resolve in `container` writes the diffuse light.
+pub(crate) fn light_at(container: &[u8]) -> (u8, u32) {
+    const CB: &[u8] = b"CS_ScreenProbes_TemporalResolve_CB_";
+    if container.windows(CB.len()).any(|w| w == CB) { LIGHT_CHECKERBOARD } else { LIGHT }
+}
 pub(crate) const DEPTH: (u8, u32) = (0, 464);
 pub(crate) const RADIANCE: (u8, u32) = (1, 16);
 /// The images' formats: R32_UINT holding R9G9B9E5, R11G11B10_FLOAT.
@@ -151,7 +160,6 @@ pub(crate) fn depth_read(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=10, b0), DescriptorTable(SRV(t0), UAV(u0)), UAV(u1), UAV(u2)"
 #define CX 64
 #define CY 36
 #define CELLS (CX * CY)
@@ -180,7 +188,6 @@ float3 seen(int2 p, float2 size) {
 
 #ifdef KEEP
 RWTexture2D<float3> radiance : register(u0);
-[RootSignature(RS)]
 [numthreads(8, 4, 1)]
 void keep(uint3 at : SV_DispatchThreadID) {
     uint w, h;
@@ -196,7 +203,6 @@ void keep(uint3 at : SV_DispatchThreadID) {
     }
     cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
 }
-[RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void mean() {
     float3 sum = 0;
@@ -210,7 +216,6 @@ void mean() {
 #endif
 
 #ifdef PLACE
-[RootSignature(RS)]
 [numthreads(8, 4, 1)]
 void place(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
@@ -220,7 +225,6 @@ void place(uint3 at : SV_DispatchThreadID) {
 #endif
 
 #ifdef GATHER
-[RootSignature(RS)]
 [numthreads(8, 2, 1)]
 void gather(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
@@ -266,7 +270,6 @@ uint pack(float3 c) {
     uint3 m = min(uint3(c * scale + 0.5), 511u);
     return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
 }
-[RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void raise(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
@@ -369,15 +372,42 @@ unsafe impl Send for Pass {}
 // SAFETY: as above.
 unsafe impl Sync for Pass {}
 
+/// The passes' root signature: 10 constants at b0, a table of t0 and u0,
+/// and u1 and u2. Made here, not in the HLSL: Wine's `vkd3d-shader` drops
+/// an HLSL `[RootSignature]`.
+fn root_signature(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSignature> {
+    let ranges = [D3D12_DESCRIPTOR_RANGE_TYPE_SRV, D3D12_DESCRIPTOR_RANGE_TYPE_UAV].map(|kind| D3D12_DESCRIPTOR_RANGE {
+        RangeType: kind,
+        NumDescriptors: 1,
+        BaseShaderRegister: 0,
+        RegisterSpace: 0,
+        OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+    });
+    let table = D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 2, pDescriptorRanges: ranges.as_ptr() },
+        },
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+    };
+    use crate::host::{root_param_constants, root_param_descriptor};
+    crate::host::root_signature_from_params(
+        device,
+        &[
+            root_param_constants(0, 10),
+            table,
+            root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+            root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
+        ],
+    )
+}
+
 fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -> windows::core::Result<Pass> {
-    let mut root: Option<ID3D12RootSignature> = None;
-    let mut pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
+    let root = Some(root_signature(device)?);
+    let pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
         let code = crate::host::compile(&format!("#define {part}\n{SOURCE}"), entry, s!("cs_5_1"))?;
-        // SAFETY: the root signature is inside the shader; plain creations.
+        // SAFETY: plain creations; `root` outlives the call.
         unsafe {
-            if root.is_none() {
-                root = Some(device.CreateRootSignature(0, &code)?);
-            }
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
@@ -627,6 +657,12 @@ mod tests {
         assert!(!on_with(Set::Constant(0.3), true));
         assert!(on_with(Set::Estimate(SHARE), false));
         assert!(!on_with(Set::Off, false));
+    }
+
+    #[test]
+    fn checkerboard_resolve_writes_its_light_further_on() {
+        assert_eq!(light_at(b"..CS_ScreenProbes_TemporalResolve_CB_1f2e3d4c_Wrapped.."), LIGHT_CHECKERBOARD);
+        assert_eq!(light_at(b"..CS_ScreenProbes_TemporalResolve_a911b49c_Wrapped.."), LIGHT);
     }
 
     #[test]
