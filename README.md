@@ -1,219 +1,167 @@
-# LarpCity (`larp`)
+# larpandoLOQ
 
-[![CI](https://github.com/larpcity/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/larpcity/larp/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/larpcity/larp?label=latest%20stable)](https://github.com/larpcity/larp/releases/latest)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![Build RTX 2050 4GB](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/rtx2050-build.yml/badge.svg?branch=rtx2050-4gb)](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/rtx2050-build.yml)
+[![Launcher Fast Build](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/launcher-build.yml/badge.svg?branch=rtx2050-4gb)](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/launcher-build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/Ryannzadas/larpandoLOQ?label=release)](https://github.com/Ryannzadas/larpandoLOQ/releases/latest)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-crimson.svg)](LICENSE)
 
-**LarpCity** is a modified version of [VIctory](https://github.com/Marvisak/VIctory), a
-compatibility layer that runs an Xbox Series title natively on Windows from
-files the user supplies. LarpCity is its own project: it is not CNF's original `larp` ("CNF-Larp", the base it started from, see [Credits](#credits-contributors--license)) and not one of the other forks (`larp-amd`, `VIda-LARP`, `larp-amd-linux`, Darner, ...). A current LarpCity build shows `LarpCity vX.Y.Z` after the game's title in the window's title bar (LarpCity releases before v1.2.4 showed `larp NN fps` with no version; a build you compile yourself shows `LarpCity dev`) and writes a `LarpCity ... larp build vX.Y.Z` line to its log at start. The program and its files keep their names: `larp.exe`, the `Larp\` folder, `settings.ini` and every `LARP_*` variable.
+Fork otimizado do [LarpCity (`larp`)](https://github.com/larpcity/larp) pensado especialmente para **notebooks com 4 GB de VRAM e 16 GB de RAM** — desenvolvido e testado em um **Lenovo LOQ (RTX 2050 4 GB + Core i5-12450H + 16 GB RAM)**, mas compatível com qualquer PC/notebook Windows NVIDIA x64 (4 GB, 6 GB ou 8 GB+) graças ao **Launcher nativo com perfis em 1 clique**.
 
-**This repository contains no game files, code or assets.** You need your own
-copy of the game. It is not affiliated with or endorsed by the game's
-developer or publisher.
-
-> **Questions, Saves & Setup Help:** Use **[GitHub Discussions (Q&A)](https://github.com/larpcity/larp/discussions)** or join **[Fluxer](https://fluxer.gg/AIsq2bg7)** (keep **GitHub Issues** for bug reports with `zip-logs`).
->
-> **Want to Help Review or Contribute?** Read **[CONTRIBUTING.md](CONTRIBUTING.md)** and check the **[Maintainer & Triage Call (#909)](https://github.com/larpcity/larp/discussions/909)**.
->
-> **Radicle P2P Mirror (backup if GitHub is unavailable):** **`rad:z2nvNqdyYH5xcH1zYiBKDdUS7C2cn`** — browse on **[app.radicle.xyz](https://app.radicle.xyz/nodes/iris.radicle.xyz/rad:z2nvNqdyYH5xcH1zYiBKDdUS7C2cn)** or clone directly via `rad clone rad:z2nvNqdyYH5xcH1zYiBKDdUS7C2cn` / `git clone https://iris.radicle.xyz/z2nvNqdyYH5xcH1zYiBKDdUS7C2cn.git`.
+> **Aviso importante:** este repositório e seus arquivos de Release **não contêm arquivos do jogo, código proprietário, saves, caches nem DLLs proprietárias** (`D3D12`, `DLSS`, `FSR`). Você precisa ter sua própria cópia do título de Xbox Series e importar as bibliotecas de runtime de uma pasta `Larp` existente (o próprio launcher faz isso em 1 clique).
 
 ---
 
-## Documentation Hub
+## O que o larpandoLOQ melhora em placas de 4 GB VRAM
 
-| Guide | What It Covers |
-|---|---|
-| **[Releases — Which One Do I Download?](docs/releases.md)** | Stable vs AMD channels, FULL vs UPDATE zips, updating without recompiling shaders, verifying SHA-256 |
-| **[Setup, Quick Start & Save Migration](docs/setup-and-quickstart.md)** | Required `Larp\` folder structure, `nv-profile`, VRAM presets (`series-s` vs `series-x`), laptop iGPU fix, save transfers, AmericasLauncher, [MFG Unlocker + Streamline](docs/setup-and-quickstart.md#6-mfg-unlocker-and-streamline-dlss-frame-generation) |
-| **[Troubleshooting, Exit Codes & Crash Offsets](docs/troubleshooting-and-crashes.md)** | Instant fixes for `-2005270523`, `-1073741819` (AMD), `-1073740791` (`WaterTarget`), `-2147483645` (`+0x3e42541`, `+0x247af2d`, etc.) |
-| **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Raw Input mouse capture, default PC action-game keys, custom [`controls.example.ini`](docs/controls.example.ini), native DualSense USB/BT, `mods\` loader |
-| **[Community FAQ (Q&A)](docs/faq.md)** | Why RAM/FPS is better (UMA), Ray Tracing & resolution defaults, 5–10 min 8 GB crash fix, Profile Inspector `victory.exe` mistake, building from source |
-| **[CLI & Environment Variables Reference](docs/environment-variables.md)** | Every `larp.exe` command and `LARP_*` environment switch |
+- **Pacote de Sobrevivência 4 GB VRAM:**
+  - Alocador D3D12MA segregado em 4 pools com blocos reduzidos (`16 MiB` permanentes / `8 MiB` transientes) e prioridades de residência WDDM.
+  - Cópias shadow (`Class::Placeable`) movidas para **RAM L0 do sistema** (`LARP_LOW_VRAM_COPIES_IN_RAM=1`), poupando ~700 MB de VRAM dedicada.
+  - Teto de mip cache (`LARP_KEPT_MIPS_MB=32`), limite de pipelines residentes (`LARP_DRAWN_PIPELINE_LIMIT=1500`) com guarda de VRAM e commit do Windows.
+  - **Fix do crash `+0x2279daa` (deadlock de streaming):** empréstimo temporário de emergência durante pausas de prestream quando `card_room_mb = 0`, devolvido automaticamente ao sair da pausa.
+  - **Backoff periódico no pager (`#3746` ajustado):** reduz tempestades de recusas sem travar a fila de streaming (interações, props e texturas continuam responsivos).
+- **Modo Sem RT (`LARP_RT=0`, Stand-In 4 GB):**
+  - Zera a VRAM de BVH/Ray Tracing (~1,2 GB livres), pula 11 compute passes mortos e usa stand-ins leves de iluminação indireta e reflexos (~1,1 ms), **mantendo DLSS + NVIDIA Reflex + MVFG 2x** com cache de shaders isolado.
+- **Pacote Turbo de CPU (`x86-64-v3` AVX2/FMA/BMI2 + Fat LTO):**
+  - Reuso de buffers de draw (`-46%` tempo de bind), sweep O(ended) de descritores e descompressão rANS BCPack com **AVX2 SIMD**.
+- **Launcher nativo (`larpandoLOQ-launcher.exe`):**
+  - Interface obsidian leve em Rust (`egui`), **Configurações Rápidas** com salvamento automático direto na tela inicial, **4 perfis em 1 clique**, diagnóstico de Windows/GPU, importador de DLLs/saves e atualizador direto do GitHub.
 
 ---
 
-## <a name="original-stock-source-vs-enhanced-fork"></a>Original Stock Source (CNF) vs. LarpCity
+## Passo a Passo: Instalação (Primeira Vez)
 
-Both the **untouched original `larp` release (`1c2a608`)** and **LarpCity** (our enhanced build, the one this README describes) are preserved in this repository:
+Siga esta ordem — leva menos de 3 minutos:
 
-| Version | Branch / Release | Direct Source ZIP |
+### 1. Pré-requisitos no Windows
+- Windows 10 ou Windows 11 64-bit com placa **NVIDIA RTX** (4 GB+ VRAM) e driver atualizado.
+- [Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) instalado.
+- Sua pasta do jogo (contendo `game_scarlett_master.exe` e os arquivos `.rpf`).
+- Uma pasta de um **Larp oficial** já baixado (somente para importar as DLLs `D3D12\`, `dlss\` e `fsr\` no passo 4).
+
+### 2. Baixar e Extrair (FORA do OneDrive!)
+1. Acesse a aba **[Releases](https://github.com/Ryannzadas/larpandoLOQ/releases/latest)** aqui no GitHub e baixe o arquivo **`larpandoLOQ-pack.zip`**.
+2. Extraia o `.zip` para uma pasta curta **fora do OneDrive** — de preferência no SSD secundário ou raiz do disco:
+   - Recomendado: **`D:\Larp`** (ou `C:\Larp`).
+   - **Evite** colocar na Área de Trabalho/Documentos se o OneDrive sincronizar essas pastas (causa travamentos no cache de ~90 mil shaders).
+
+### 3. Vincular a Pasta do Jogo
+1. Abra o **`larpandoLOQ-launcher.exe`** dentro da pasta que você extraiu.
+2. Clique em **`Setup do PC`** no menu lateral esquerdo.
+3. Em **PASTA DO JOGO**, clique em **`Procurar...`** e selecione a pasta onde está o `game_scarlett_master.exe`.
+4. O selo ao lado vai ficar verde (**`VINCULADA`**).
+
+### 4. Importar as DLLs de Runtime (e Saves, se quiser)
+1. Ainda na aba **`Setup do PC`**, no bloco **BIBLIOTECAS DE RUNTIME (D3D12, DLSS, FSR)**:
+2. Marque **`Importar saves e storage juntos`** se quiser trazer seu progresso de outra instalação do Larp.
+3. Clique em **`Importar DLLs de outra pasta...`** e selecione a pasta principal (ou a pasta `bin\`) do seu Larp existente.
+4. O launcher copia automaticamente `D3D12\`, `dlss\`, `fsr\` e as DLLs MSVC para `bin\`. O selo fica verde (**`INSTALADAS`**).
+
+### 5. Otimizações do Windows em 1 Clique (MUITO IMPORTANTE!)
+Ainda na aba **`Setup do PC`**, no bloco **OTIMIZAÇÕES DO WINDOWS & ATALHOS**:
+
+1. Clique em **`NVIDIA Shader Heap 1024 MiB (Admin)`** e aceite o UAC.
+   - *Evita o crash `0x887A0005` (Device Lost) em placas NVIDIA.*
+2. Clique em **`Exclusão Defender p/ cache\ (Admin)`** e aceite o UAC.
+   - *Evita o Windows Defender escanear dezenas de milhares de blobs de shader a cada boot.*
+3. **Se o seu PC/notebook tem 16 GB de RAM:** clique em **`Memória Virtual (Pagefile)`**:
+   - Vá na aba **Avançado** → **Desempenho (Configurações)** → **Avançado** → **Memória virtual (Alterar...)**.
+   - Desmarque *"Gerenciar automaticamente..."*.
+   - No SSD com mais espaço (ex.: `D:`), selecione **Tamanho personalizado**:
+     - **Tamanho inicial:** `16384` MB
+     - **Tamanho máximo:** `32768` MB
+   - Clique em **Definir** → **OK** e reinicie o Windows.
+4. **Se o notebook tem GPU integrada + NVIDIA dedicada (ex.: Lenovo LOQ):**
+   - Abra **Configurações do Windows → Sistema → Tela → Elementos gráficos**.
+   - Adicione `D:\Larp\bin\larp.exe` e marque **Alto desempenho (NVIDIA RTX ...)**.
+
+---
+
+## Passo a Passo: Configuração Ideal
+
+### 1. Escolher o Perfil em 1 Clique
+No launcher, abra a aba **`Perfis`** e clique em **`Aplicar este perfil`** no card da sua placa:
+
+| Perfil | Placas Indicadas | Principais Ajustes |
 |---|---|---|
-| **LarpCity (Recommended)** | [`main`](https://github.com/larpcity/larp/tree/main) / [**Latest Release**](https://github.com/larpcity/larp/releases/latest) | [Download LarpCity Source (.zip)](https://github.com/larpcity/larp/archive/refs/heads/main.zip) |
-| **Original Stock `larp` by CNF (`1c2a608`)** | [`stock-original`](https://github.com/larpcity/larp/tree/stock-original) branch / `v1c2a608-stock-original` git tag (archive — not on the Releases page) | [Download Stock Source (.zip)](https://github.com/larpcity/larp/archive/refs/tags/v1c2a608-stock-original.zip) |
+| **LOQ 4 GB Turbo (Sem RT)** ⭐ | **RTX 2050 / 3050 4 GB** (Lenovo LOQ, Nitro, etc.) | Series S · **Sem RT** (`LARP_RT=0`) · 720p DLSS Performance · MVFG 2x · Texturas `-2 níveis` · Stream `2700 MB` · Draw calls otimizados |
+| **LOQ 4 GB (Com RT)** | RTX 2050 / 3050 4 GB (quem quer manter RT ligado) | Series S · RT ON · 720p DLSS Performance · MVFG 2x · Cópias em RAM L0 · Stream `2600 MB` |
+| **Notebook 6 GB** | RTX 3050 6 GB / RTX 4050 6 GB | Series S · RT ON · 1080p DLSS Balanced · MVFG 2x · Texturas `-1 nível` · Stream `3000 MB` |
+| **PC / Note 8 GB+** | RTX 3060 / 4060 / 3070+ | Series X · RT ON · 1080p DLSS Quality · Texturas Full · Stream `Auto` |
+
+### 2. Ajustes Rápidos na Tela Inicial (`Jogar`)
+Todas as opções na tela **`Jogar`** salvam automaticamente assim que você clica:
+
+- **Perfil do Console:** `Series S` (use `Series X` apenas em 8 GB+ VRAM).
+- **Resolução:** `1280 × 720 (720p)` em 4 GB VRAM para manter VRAM abaixo de 4 GB e FPS alto.
+- **Upscaler:** `DLSS` + `Performance` (ou `Balanced` se quiser mais nitidez sobrando GPU).
+- **Frame Generation:** `2x` + **`MVFG`** (o MVFG usa apenas **8 MB de VRAM**, contra ~62 MB do FSR FG — perfeito pra 4 GB!).
+- **Limite de FPS:** `60`.
+- **Stream Budget:**
+  - **`2700 MB`** *(padrão recomendado para 4 GB)* — equilíbrio entre FPS alto, pouca VRAM extra e zero travamentos em scripts/interações.
+  - **`3200 MB`** — se notar qualquer textura/prop demorando a carregar em áreas densas (usa um pouco mais de VRAM).
+  - **`2200 MB`** — apenas se precisar segurar a VRAM no mínimo absoluto.
+- **Modo Sem RT (Stand-In 4 GB):** deixe **ligado (`Sem RT`)** em placas de 4 GB para máximo FPS e estabilidade.
+
+### 3. Primeira Inicialização (Compilação de Pipelines)
+1. Clique no botão **`▶ Jogar`** no canto inferior direito do launcher.
+2. **Na primeira vez** (ou ao alternar entre `Sem RT` e `RT ON`), o jogo vai compilar o cache de shaders/pipelines — **espere a barra no topo da tela chegar em 100%** (teclado, mouse e controle ficam pausados de propósito até terminar).
+3. **Da segunda vez em diante**, o jogo entra direto em cerca de **20 segundos**!
 
 ---
 
-## 5-Step Quick Start
+## Dicas Extras para Lenovo LOQ / Notebooks 4 GB
 
-> **Easiest:** Download the **FULL** zip from [**Releases**](https://github.com/larpcity/larp/releases/latest) (e.g. `larp-v1.1.11-windows-nvidia-FULL.zip`, or `-linux-proton-FULL.zip`; AMD Radeon users use the latest **`-amd`** pre-release such as `v1.1.11-amd`) — it is the complete ready-to-run `Larp\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\larp.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, `bin\shader-replace\`). This is LarpCity's complete package: no CNF base package or files from another fork are needed. Extract it, run `configure.cmd` once (point it at your own game folder), then `series-x.cmd` / `series-s.cmd`. The smaller **UPDATE** zip (`~15.7 MB`) is only for people who already have a working `Larp\` folder (it replaces `bin\larp.exe` and keeps saves, settings, and shader cache intact).
-
-1. **Extract the FULL release zip** (or, if updating, extract the UPDATE zip over your existing `Larp\` folder).
-2. **Run `configure.cmd`** and select your unpacked game folder (containing `game_scarlett_master.exe` and `.rpf` files).
-3. **NVIDIA GPUs — Set Shader Heap once.** In File Explorer, Shift-right-click the extracted folder containing `configure.cmd` and select **Copy as path**. Open **Windows PowerShell as Administrator**, type `cd -LiteralPath ` (including the space), paste the quoted folder path, and press Enter. From that folder run:
-   ```powershell
-   .\bin\larp.exe nv-profile --mb 2048
-   ```
-   Use `--mb 1024` for 8–10 GB VRAM cards. Run `.\bin\larp.exe nv-profile` from the same folder to check the setting.
-4. **Laptops / CPUs with Integrated Graphics:** Go to **Windows Settings > System > Display > Graphics**, add `Larp\bin\larp.exe`, and set it to **High Performance** (your dedicated GPU).
-5. **Launch via `series-s.cmd`** (recommended for 8–12 GB VRAM) or **`series-x.cmd`** (16 GB+ VRAM). **Wait for the shader compilation counter at the top of the window to reach 100%** — keyboard, mouse, and controller input are intentionally held until compilation finishes!
+- **Jogue na tomada em Modo Desempenho:** no Lenovo LOQ, aperte **`Fn + Q`** até o LED do botão power ficar **vermelho** (libera o limite de energia da RTX 2050 e da CPU). Use suporte elevado para boa ventilação.
+- **Desative o NVIDIA Overlay** (no NVIDIA App → Configurações → Sobreposição NVIDIA): libera **~400 MB de VRAM** na hora!
+- **Pause o Wallpaper Engine** e feche abas pesadas do navegador / Discord acelerado por hardware antes de jogar — em placa de 4 GB, cada 300–500 MB livres de VRAM fazem diferença direta no FPS e nos engasgos.
 
 ---
 
-## Fast Self-Diagnosis (Most Common Issues)
+## Atalhos Úteis Dentro do Jogo
 
-*(Full details and register/offset tables in **[docs/troubleshooting-and-crashes.md](docs/troubleshooting-and-crashes.md)**.)*
-
-| Symptom / Error | Cause & Fix |
+| Tecla | Função |
 |---|---|
-| **`exit -2005270523`** (`0x887A0005` after loading screen) | **GPU Device Removed.** On NVIDIA, run `& "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 2048` (or `1024`) from **Admin PowerShell**. On 8–12 GB cards, use `series-s.cmd` and set `stream_budget = 2500` in `options.ini`. |
-| **`exit -1073741819`** (`0xC0000005` on **AMD RX 9060 XT / 9070 / 9070 XT**) | If the fault is in **`amdxc64.dll`** during shader compilation, update to the newest **Windows AMD** package from the **AMD Radeon [Test]** pre-release and clear `Larp\cache` before relaunching. See [release channels](docs/releases.md#channels). |
-| **`exit -1073740791`** (`WaterTarget: no host copy`) | **Wrong GPU or out of VRAM.** Force `Larp\bin\larp.exe` to **High Performance** in Windows Graphics Settings (fixes laptops/iGPUs), launch `series-s.cmd`, and set `stream_budget = 2000` in `options.ini`. |
-| **`exit -2147483645`** (`+0x3e42541` in `crashes.log` after title screen) | **Missing texture DB file.** Verify `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes) exists — incomplete game dumps sometimes omit the `graphics\` subfolder. |
-| **`exit -2147483645`** (`+0x247af2d` at `System Init`, Frame 0) | **Custom output resolution assert.** **Fixed in [v4+](https://github.com/larpcity/larp/releases/latest)** (`2560x1440`, `1920x1080`, `1664x936`, `1280x720` now launch cleanly via legacy UI layout + 2 MiB-aligned UI pool sizing). On older builds, delete `resolution = ...` from `settings.ini`. |
-| **`Error: no replacement shaders: none of these folders exists`** | You ran `larp.exe` outside the full Larp package. Place `larp.exe` inside **`Larp\bin\`** next to `shader-replace\`, `dlss\`, and `fsr\`, and launch via `series-s.cmd` / `series-x.cmd`. |
-| **Keyboard / Mouse / Controller doesn't respond at startup** | Wait for the pipeline compilation bar at the top of the screen to finish! For DualSense/controllers, also **close Steam and DS4Windows** so they don't hijack the controller. |
-| **Where is `controls.ini`? / How to transfer Darner saves?** | `controls.ini` is optional — copy [`docs/controls.example.ini`](docs/controls.example.ini) to `Larp\controls.ini` to customize keys. For saves, copy **both** `saves\` and `storage\` into `Larp\data\7952987A\` ([guide](docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp)). |
-| **Missing voice audio on phone calls** | **Fixed in [`v2026.12.05-enhanced-v5`](https://github.com/larpcity/larp/releases/latest) and later releases** — ported `DECODE_CONVERT_OPUS` + `CONVERT_PCM` sample-rate conversion (`xapu.dll`) and XMA2 overlap carry/resume (`acphal.dll`). Update `Larp\bin\larp.exe` to the latest release. |
+| **`F9`** | Liga/desliga o overlay de desempenho (FPS, frametime, VRAM) |
+| **`F10`** | Abre o menu de configurações ao vivo (resolução, DLSS, MVFG, texturas, controles) |
+| **`F7`** | Alterna visão em primeira pessoa |
+| **`F8`** | Alterna auto-centralização da câmera no veículo (`auto` / `off` / `on`) |
+| **`Alt + Enter`** | Alterna janela / tela cheia sem bordas |
 
 ---
 
-## Reporting Bugs (`larp zip-logs`)
+## Como Atualizar o larpandoLOQ
 
-If you hit an issue not covered above, generate a log archive. Before sharing, check file names and contents for personal information. The tool masks common Windows and Linux profile paths in text.
+Quando sair uma versão nova:
+1. Abra o `larpandoLOQ-launcher.exe`.
+2. Vá em **`Console`** (ou clique em **`Updates`** no canto inferior esquerdo).
+3. Clique em **`Verificar nova versão`** → **`Instalar`**.
+
+O atualizador baixa o `.zip` da Release mais recente no GitHub e atualiza **somente** `bin\larp.exe`, `bin\shader-replace\` e `BUILD.txt` — seus **saves, cache de shaders e configurações continuam intactos**.
+
+---
+
+## Compilar do Código-Fonte
+
+O projeto é compilado automaticamente via GitHub Actions em [`.github/workflows/rtx2050-build.yml`](.github/workflows/rtx2050-build.yml) (motor `larp.exe` com `-C target-cpu=x86-64-v3`, Fat LTO + testes + pacote) e [`.github/workflows/launcher-build.yml`](.github/workflows/launcher-build.yml) (build rápido só do launcher).
+
+Para compilar localmente no Windows (Rust stable + Visual Studio C++ x64 Build Tools + Windows SDK):
 
 ```powershell
-& "C:\path\to\Larp\bin\larp.exe" zip-logs
-```
-
-Attach the generated `Larp\logs\larp-logs-*.zip` along with your GPU, driver version, CPU, RAM, and launcher (`series-s` / `series-x`) in **[GitHub Issues](https://github.com/larpcity/larp/issues)** or our **[Fluxer Community Channel](https://fluxer.gg/AIsq2bg7)**.
-
----
-
-## What's Added in LarpCity (Up to v1.1.11 / v1.1.11-amd)
-
-### Recent Release Highlights
-- **v1.1.11 (Current Stable — Windows NVIDIA + Linux/Proton, Cache: NONE from `v1.1.7`–`v1.1.10`):**
-  - **Hot Drawn-Pipeline Residency (`drawn-pipelines.txt`):** Records only the graphics pipelines actual draws use (zero hot-path lock contention, saved every 20 s and on exit) and keeps that hot subset resident from your 2nd launch onward — eliminating first-use driving hitches on 16–32 GB PCs without needing 64 GB RAM. Includes a built-in 4 GiB Windows commit-headroom OOM guard, `LARP_PRELOAD=1` skip, and `LARP_KEEP_DRAWN_PIPELINES=0` opt-out.
-- **v1.1.11-amd (AMD Radeon [Pre-release Test]):**
-  - Includes everything from `v1.1.9` + `v1.1.10` + `v1.1.11` (`#819` float null UAV, `drawn-pipelines.txt`, +12% FPS speedups, direct mouse camera, Series S 4K UI cap, auto TAA bypass with FSR, since reverted) **plus**:
-  - **Pixel-shader `WaveReadLaneFirst` heap-index scalarization (#906, `LARP_HEAP_FIRST_LANE=1` on Windows AMD):** targets remaining `0x887A0006` low-VA view-heap page faults on RDNA 2/3/4 (`#151`, `#636`, `#430`) without touching compute shaders.
-  - **AMD `amdxc64.dll` compiler-crash survival (#669, `LARP_COMPILER_GUARD=1`):** catches parallel compiler access violations (`#208`) on worker threads, records bad keys to `warm-bad.txt`, replaces the worker, and caps default AMD workers at 8.
-  - **Opt-in AMD Radeon Anti-Lag 2 (#671, `F10 -> antilag2` or `LARP_ANTILAG2=1`)** and **Windows-only `LARP_NO_LIVE_QUADS` gate (#1039)** fixing `#1087` rainbow glass/glow on RDNA 4 under Linux/Proton.
-- **v1.1.10 (Cache: NONE):**
-  - **Direct 1:1 mouse camera ON by default** for KBM (`LARP_MOUSE_CAMERA=stick` or `0`/`off` to restore right-stick emulation).
-  - **Series S 4K UI overlay swapchain cap (#1071)**, **Series X shorthand sub-4K presets & virtual-HUD UI pool fix (#1024)**, **automatic game TAA bypass with DLSS/FSR/DittoSR (#518, `LARP_KEEP_GAME_TAA=1` opt-out)** (since reverted: under DLSS/FSR/DittoSR the title runs its FidelityFX path instead of TAA2, so there is no second temporal pass to bypass; `taa` at `default` now keeps the title's own value and `LARP_KEEP_GAME_TAA` is gone), **Series S mode 7→6 TAA2 fallback & auto-detected `dlss\`/`fsr\` folders (#444)**, **built-in RTX 40/50 MFG Unlocker `2x`–`6x` (#640)**, **F10 Streamline/larp FG pacing switch (#503)**, **opt-in warmed graphics pipeline residency (#915, `LARP_KEEP_GRAPHICS_PIPELINES=1`, 64 GB+ RAM)**, **bounded parallel DXC builds (#531)**, and 14 maintainer-merged CPU/memory/stability fixes (`#768`, `#778`, `#805`, `#809`, `#911`, `#914`, `#934`, `#939`, `#940`, `#1095`, `#1096`, `#1106`, `#1111`, `#1127`).
-- **v1.1.9 (Cache: NONE):**
-  - **Measured RTX 3070 Ti A/B speedup:** **+12% median FPS** (`20.9 → 23.4`), **-20% p95** (`60.3 → 48.0 ms`), **-21% p99** (`66.6 → 52.7 ms`), **-41% longest spike** (`714.5 → 420.6 ms`) via once-per-submission buffer uploads, AVX2 shadow diffing, lock-free `RangeSet`, and DirectStorage scratch reuse (`#926`, `#899`, `#820`, `#811`, `#827`, `#868`, `#866`).
-  - **RTX 5090 / Blackwell world-entry crash fix (#819)** (typed null UAVs match float channel formats), **8–12 GB VRAM pressure relief (#887, #641 `LARP_KEPT_MIPS_MB=512`)**, stale DLSS history reset (`#590`), and opt-in `LARP_REFLEX_SLEEP=0` (`#871`, `#770`).
-- **v1.1.8 (Cache: NONE):**
-  - Progressive host RAM leak fixed (`#795`, `#826`), 5-second periodic stutters removed (`#464`, `#497`), audio stutter/crackle fixed (`#515`, `#860` `LARP_AUDIO_LOCK=1`), hybrid-GPU laptop auto-selection (`#852`), DualSense R2 stuck-trigger fix (`#875`), 240Hz+ DSC borderless fix (`#804`), native `5120×1440` (`#508`), reversible F10 performance preset (`#824`), Linux/SteamOS/Proton `#755`/`#738`/`#720`/`#498`, and `v1.1.8-amd` live-quads breakthrough (`#353`/`#430`).
-- **v1.1.7:** driver/adapter/PIX-scoped Windows PSO blobs (`#376`), NVIDIA 616.x 40–139 GB `ptxas` OOM leak fix (`#249`/`#452`), RAM-aware 9/12 pipeline workers (~8% faster cold compile) + blob-writer exit flush, configurable `LARP_PIPELINE_CACHE_DIR` / `pipeline_cache_dir` (`#512`), MFG Unlocker auto-Streamline backend (`#492`/`#438`/`#473`), per-minute `memory:` diagnostics (`#468`), Agility SDK loader (`#139`), crash stack-dump/watchdog switches (`#140`), full mouse button mapping, and optional Defender cache exclusion `.bat`.
-- **v1.1.3 – v1.1.6:** `#335` BRDF/LUT drop fix, `#240` d16 integer view fix, `#227` dual-heap (1M + 2M) replacement shaders across all channels, `#153` vehicle auto-center & handbrake, `#296` live ultrawide HUD placement/scale, `#247` AMD loop register reduction, `#320`/`#301`/`#306` cross-page shader/readback/hot-path perf, `#309` `LARP_SKIP_INTRO`/`LARP_SKIP_BINK`, `#211` frame-82 audio lock fix, BC7 texture decode fix, native `3440×1440`, tabbed `F10` menu + live Controls editor, black ground tiles & save safety fixes.
-- **v1.0.6 – v1.1.2:** FULL ready-to-run zips, FG UI/HUD exclusion, MVFG any-GPU frame gen, Streamline FG, DittoSR, direct 1:1 mouse camera & world-map mouse, first-person view (`F7`), wave64 stall-guard retry, Wine/Proton fixes, phone-call Opus/XMA2 audio fix, custom resolutions (`1440p`/`1080p`/`936p`/`720p`), water mosaic fix, aspect-ratio pillarbox, and 9-language UI localisation.
-
-### GTX 1660 SUPER (6 GB, DXR Tier 1.0): Lighting & Reflections Without Ray Tracing
-The title traces its indirect light and reflections with ray queries, which need DXR tier 1.1. A GTX 1660 SUPER has tier 1.0, so host ray tracing stays off and the rays find nothing: rooms were dark, and reflections took the sky's light (floors, eyes and glass shone indoors). On such a card larp now puts estimates in their place, worked out from what is on screen (ported from VIctory's GTX 1660 fork; the idea of a stand-in is beloooo's):
-
-- **Indirect light:** right after the title resolves its diffuse light (`CS_ScreenProbes_TemporalResolve`), the light the visible surfaces send out (`CS_CacheScreenSpaceRadiance`, the frame before) is spread over the scene as a directional estimate, with shade in creases. Rooms are lit and follow the hour and their lamps.
-- **Reflections:** right after the program that gives missed reflection rays the sky (`CS_RayMiss`), the same estimate is taken along the reflected direction. Water is left as the title draws it.
-- **Cost:** about **1.1 ms of GPU a frame** for both. It runs only when host ray queries are off; on DXR tier 1.1 cards nothing changes. Cache: NONE.
-- **Switches:** `LARP_AMBIENT` (unset: on at `1.8` on NVIDIA cards, off on others, where it is untested; `0`/`off`: the title's own dark output; a number: that share of the estimate) and `LARP_AMBIENT_SHADE=<strength>,<radius>` (default `1,0.6`; strength `0`–`4`, radius above `0` to `10` m). See [environment variables](docs/environment-variables.md).
-
-**Tested only on:** NVIDIA **GeForce GTX 1660 SUPER (6 GB)**, AMD **Ryzen 7 5800X**, **64 GB DDR4-3600**, Windows 11, `series-s.cmd`. Other tier 1.0 cards (GTX 1660 / 1660 Ti / 1650 SUPER) may work but are untested.
-
-**Settings used on that PC** (`options.ini` and `data\<title>\settings.ini`):
-
-| Setting | Value | Why |
-|---|---|---|
-| Launcher | `series-s.cmd` | Smaller VRAM preset |
-| `stream_budget` | `2550` | Keeps the card under its ~5.1 GB budget (4.8–4.9 GB in use); 3000 went over and paged (frames of 130–216 ms), 2800 sat at the limit |
-| `resolution` | `1280x720` | The GPU is the limit; 1080p went over the VRAM budget |
-| `frame_generation` | `off` | Frees VRAM; it does not raise the title's own frame rate |
-| Display mode | Choose before playing | Switching window/full screen mid-game made the run go over VRAM |
-
-Measured there: **22–30 fps** indoors (the GPU is 93–100% busy; frames are about 45 ms in heavy scenes), the longest frame in most 5-second windows 49–68 ms.
-
-**Known limits:** the estimate only knows what is on screen (light from off-screen sources is a slow mean), reflections are blurry, and in-game phone screens stay black (a separate issue, seen with the stand-in off too).
-
-### Core Built-in Features
-- **11-Language UI Localisation (`--lang` / `LARP_LANGUAGE` / `F10` Language Menu):** English, Deutsch, Français, Español, Italiano, Polski, Português (Brasil), Русский, Türkçe, 简体中文, and 繁體中文.
-- **Full Mouse & Keyboard + Live `F10 → Controls` Editor (`LARP_CONTROLS=auto|mnk|pad`):** Raw Input mouse look, direct 1:1 camera, world-map mouse, full mouse-button bindings, keyboard driving toggle, and custom `controls.ini`.
-- **Native DualSense / DualSense Edge / DualShock 4 HID** (USB & Bluetooth) with rumble, lightbar (`LARP_DS_LIGHTBAR`), adaptive triggers (`LARP_DS_TRIGGERS=1`), and PlayStation / PC keycap prompts (`LARP_PROMPTS=auto|playstation|keys|xbox`).
-- **Upscalers & Frame Gen:** DLSS, FSR, DittoSR, MVFG, NVIDIA Streamline FG (`LARP_FG_BACKEND=streamline`, or picked automatically when `LARP_MFG_UNLOCKER=1` and the Streamline files are present), Reflex, HDR10 (`LARP_HDR=1`), live Exposure slider, and `LARP_MFG_UNLOCKER=1`. The multiplier is chosen in the MFG Unlocker menu (Backspace by default), not only in `F10`. Setup: [docs/setup-and-quickstart.md](docs/setup-and-quickstart.md#6-mfg-unlocker-and-streamline-dlss-frame-generation).
-- **Built-in Tools:** `larp nv-profile` (auto NVIDIA shader heap without Profile Inspector), `larp zip-logs` (sanitized log packager), startup hardware/driver advisor, `mods\` DLL/ASI loader, and `LARP_TRAINER=1`.
-
----
-
-### Quick-Reference Controls & Hotkeys
-
-| Key | Action |
-|---|---|
-| `F10` | Open in-game Settings, Language & live Controls editor |
-| `F7` | Toggle First-Person camera view |
-| `Backspace` | Open MFG Unlocker multiplier menu (when `LARP_MFG_UNLOCKER=1`) |
-
-### Common Issues & Quick Fixes
-
-- **Game fails to launch (`MSVCP140.dll` / `VCRUNTIME140.dll` missing):** Install the [Visual C++ 2015–2022 x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **Black 3D screen on NVIDIA (`series-s`):** Ensure the `dlss\` folder is present next to `larp.exe` (or set `LARP_UPSCALER=dlss` with `LARP_DLSS_PATH`).
-- **Slow cold shader compilation / stutter:** Add a Windows Defender exclusion for your pipeline cache directory (`LARP_PIPELINE_CACHE_DIR`), or use the optional Defender cache exclusion `.bat` included in the release.
-
-
-## Building from Source
-
-Requirements: Windows 10/11 x64, Rust (`stable`), Visual Studio 2022 C++ Build Tools, and Windows 10/11 SDK (`dxc.exe`).
-
-```powershell
-$env:RUSTUP_TOOLCHAIN = 'stable'
-cargo test --workspace
+# Compilar o motor larp.exe (x86-64-v3)
+$env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
 cargo build --release -p larp
-# Then copy target\release\larp.exe into your Larp\bin\ folder!
+
+# Compilar o launcher nativo (com ícone LOQ embutido via build.rs)
+cargo build --manifest-path launcher/Cargo.toml --release
 ```
-
-### Running a source build in place
-
-`cargo build --release -p larp` makes `target\release\larp.exe` and compiles the replacement shaders into `target\shader-replace\`, which `target\release\larp.exe` finds on its own. The other runtime files are redistributable SDK files that are not in this repository; they come with the **FULL** release package. Copying `larp.exe` into a FULL package's `Larp\bin\` (above) gives it all of them. To run `target\release\larp.exe` where it was built, give it each piece:
-
-| Runtime piece | Where `larp.exe` looks | For `target\release\larp.exe` |
-|---|---|---|
-| Replacement shaders | `LARP_SHADER_REPLACE`, else `shader-replace\` beside `larp.exe`, else the build tree's `target\shader-replace` | Nothing to do: `target\release\larp.exe` finds `target\shader-replace` on its own (#1897). With a custom `CARGO_TARGET_DIR`, set `LARP_SHADER_REPLACE` to that folder's `shader-replace`. Do not point it at `shaders\replace\`: those are the HLSL sources, and every file there is refused. |
-| Agility SDK (D3D12 runtime) | `D3D12\D3D12Core.dll` beside `larp.exe` | Copy the package's `bin\D3D12\` folder to `target\release\D3D12\`, or take `D3D12Core.dll` and `d3d12SDKLayers.dll` from `build\native\bin\x64\` of the NuGet package [`Microsoft.Direct3D.D3D12` 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) (the version `apps/larp/src/agility.rs` asks for). Without it, larp runs on Windows' own D3D12 runtime, logs `D3D12 runtime: asking Windows for SDK version ... (no D3D12\D3D12Core.dll beside larp.exe)`, and byte-offset buffer views are off. |
-| DLSS | `LARP_DLSS_PATH`, else `dlss\` beside `larp.exe` | Copy the package's `bin\dlss\` to `target\release\dlss\`, or set `LARP_DLSS_PATH` to it. |
-| FSR | `LARP_FSR_PATH`, else `fsr\` beside `larp.exe` | Copy the package's `bin\fsr\` to `target\release\fsr\`, or set `LARP_FSR_PATH` to it. With neither, FSR is unavailable. |
-| SDL3 (pads, optional) | `LARP_SDL_PATH`'s folder, else `SDL3.dll` beside `larp.exe` | Not in the release package. If you want it (Switch Pro, 8BitDo and generic pads), take `SDL3.dll` from an official SDL 3.4.x or newer Windows x64 release, as in [controls-and-input.md §3](docs/controls-and-input.md#3-other-controllers-via-sdl3-switch-pro-8bitdo-generic-bluetoothusb-pads). Put it in `target\release\`, or set `LARP_SDL_PATH` to its folder. A DualSense read through SDL gets no adaptive triggers or light bar effects. Without it, larp's own backend reads XInput pads and DualSense / DualShock 4 pads over HID. By default it reads the PlayStation pads only while no XInput pad is connected. `LARP_DUALSENSE=1` reads both kinds, and `LARP_DUALSENSE=0` reads no PlayStation pad. |
-
-`larp.exe` links the Visual C++ runtime dynamically (it imports `MSVCP140.dll` and `VCRUNTIME140.dll`). Copied to a PC without the [Visual C++ 2015-2022 x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), it will not start, so install that there first.
-
-With no DLSS or FSR folder, nothing answers the title's upscaler and its own path runs; on NVIDIA with `series-s` that path can leave the 3D scene black (#81). Give larp the `dlss\` folder (or `LARP_UPSCALER=dlss` with `LARP_DLSS_PATH`) before reporting a black picture from a source build.
-
-A launch from the repository root, in PowerShell:
-
-```powershell
-$env:LARP_DLSS_PATH = 'C:\path\to\dlss'      # folder with nvngx_dlss.dll
-$env:LARP_UPSCALER  = 'dlss'
-& .\target\release\larp.exe run "C:\path\to\game_scarlett_master.exe" --execute --console series-s
-```
-
-See **[CONTRIBUTING.md](CONTRIBUTING.md)** for PR rules, CI checks, and how to join our triage/reviewer team.
 
 ---
 
-## Credits, Contributors & License
+## Créditos e Licença
 
-### Upstream Foundations
-- **CNF (`larp` commit `1c2a608`, `GPL-3.0-or-later`)** — original `larp` base preserved untouched on the [`stock-original`](https://github.com/larpcity/larp/tree/stock-original) branch.
-- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and contributors (`GPL-3.0-or-later`).
-- **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, phone audio, direct mouse camera, and Z-ROX controller hold.
-- **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
+O **larpandoLOQ** é um fork comunitário baseado em:
 
-### Community Contributors & Maintainers
-Huge thanks to everyone whose PRs, debugging, DRED/RGD captures, and hardware testing made LarpCity possible:
-- **Core Reviewers, GPU, Shaders, Memory & Stability:** `@vanya890`, `@ZerefDragnee1l`, `@Kal0s-design`, `@weidana678-star`, `@snakeed`, `@erdtreefaithful`, `@yyc160`, `@kadiratesdev`, `@ambrosia-works`, `@Lakanya`, `@smacket-dev`, `@prikhi`, `@SteamEngineAmur`, `@ExzoTikStyle`, `@unluckiestly`, `@mikakod`, `@az1111mb`, `@HolyRoses`, `@DriifterSelf`, `@Logan1h`, `@iws322112`, `@rtho782`, `@kirksw`, `@talfour`, `@Sans0001010`, `@owsware`, `@Bud-Open`, **Mitto** (`drawn-pipelines.txt` hot-PSO residency design).
-- **AMD RDNA Debugging, Live-Quads Breakthrough & Community Forks:** `@Dyll-Dot`, `@Skilletz-ttv`, `@Spo7ty`, `@iceboerg00` (`larp-amd`), `@Bov3rs` (`larp-amd`), `@Zelbrad` (`VIda-LARP`), `@StormicK` (`larp-amd-linux`), `@MrStuffnStuff` ([`MrStuffnStuff/larp-amd-linux`](https://github.com/MrStuffnStuff/larp-amd-linux)).
-- **Linux / SteamOS / Proton:** `@cadae`, `@r32601366`.
-- **Controls, Input, Ultrawide, UI & Localisation:** `@greedtv92`, `@IndianStalker`, `@Kassadd`, `@860776819`, `@Logard0`, `@Lynat1k`, `@Wraithstalker90`, `@H-Bole`, `@Magn-coder`, `@SheppardX`, `@Omnicrash`, `@compl3xity1337`.
-- **Fluxer Community Moderators:** **Xinsys** (`Xinsys#6772`) and **NotPecunia** (`9soqko#7988`).
+- **[LarpCity (`larp`)](https://github.com/larpcity/larp)** (`GPL-3.0-or-later`) e todos os seus contribuidores e mantenedores.
+- **CNF (`larp` commit `1c2a608`)**, **[VIctory](https://github.com/Marvisak/VIctory)** (Marvisak e contribuidores, incluindo os stand-ins No-RT originalmente inspirados no fork GTX 1660 / beloooo), **[Darner](https://github.com/tyr0nsur/Darner)** e **[XCL](https://github.com/ivall/xcl)**.
 
-Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
-
+Distribuído sob a licença **GPL-3.0-or-later**. Veja [LICENSE](LICENSE).
