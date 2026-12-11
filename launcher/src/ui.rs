@@ -1957,22 +1957,12 @@ impl LauncherApp {
 
         theme::surface_card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("ATUALIZADOR AUTOMÁTICO (GITHUB RELEASES)")
-                            .size(11.0)
-                            .strong()
-                            .color(TEXT_DIM),
-                    );
-                    ui.add_space(3.0);
-                    ui.label(
-                        RichText::new(
-                            "Atualiza bin\\larp.exe, shader-replace\\, BUILD.txt e o próprio launcher, reiniciando automaticamente e preservando saves, cache e configs.",
-                        )
-                        .size(12.0)
-                        .color(TEXT_SECONDARY),
-                    );
-                });
+                ui.label(
+                    RichText::new("ATUALIZADOR AUTOMÁTICO (GITHUB RELEASES)")
+                        .size(11.0)
+                        .strong()
+                        .color(TEXT_DIM),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if theme::secondary_button(ui, "Abrir GitHub").clicked() {
                         runner::open_path_or_url(updater::RELEASES_URL);
@@ -2001,6 +1991,15 @@ impl LauncherApp {
                     }
                 });
             });
+
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Atualiza bin\\larp.exe, shader-replace\\, BUILD.txt e o próprio launcher, reiniciando automaticamente e preservando saves, cache e configs.",
+                )
+                .size(12.0)
+                .color(TEXT_SECONDARY),
+            );
 
             ui.add_space(10.0);
 
@@ -2085,35 +2084,48 @@ impl LauncherApp {
                 theme::hairline(ui);
                 ui.add_space(8.0);
 
-                ui.horizontal(|ui| {
-                    let is_newer = avail == Some(UpdateAvailability::Available);
-                    let (tag_fg, tag_bg) = if is_newer {
-                        (LOQ_CYAN, LOQ_CYAN_BG)
-                    } else {
-                        (OK_GREEN, OK_GREEN_BG)
-                    };
+                let is_newer = avail == Some(UpdateAvailability::Available);
+                let (tag_fg, tag_bg) = if is_newer {
+                    (LOQ_CYAN, LOQ_CYAN_BG)
+                } else {
+                    (OK_GREEN, OK_GREEN_BG)
+                };
+
+                // Row 1: Release tag + full title (never collides with buttons)
+                ui.horizontal_wrapped(|ui| {
                     theme::pill_badge(ui, &rel.tag_name, tag_fg, tag_bg);
-                    ui.label(RichText::new(&rel.name).strong().color(Color32::WHITE));
+                    ui.label(
+                        RichText::new(&rel.name)
+                            .size(13.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                });
+
+                ui.add_space(6.0);
+
+                // Row 2: Package metadata on the left, Install/Reinstall CTA on the right
+                ui.horizontal(|ui| {
+                    let mut meta_parts: Vec<String> = Vec::new();
                     if let Some(date) = rel
                         .published_at
                         .as_deref()
                         .and_then(updater::format_release_date)
                     {
+                        meta_parts.push(date);
+                    }
+                    if let Some(pkg_name) = rel.zip_name.as_deref() {
+                        if let Some(sz) = rel.zip_size {
+                            meta_parts.push(format!("{pkg_name} ({})", updater::format_mb(sz)));
+                        } else {
+                            meta_parts.push(pkg_name.to_string());
+                        }
+                    }
+                    if !meta_parts.is_empty() {
                         ui.label(
-                            RichText::new(format!("· {date}"))
+                            RichText::new(meta_parts.join(" · "))
                                 .size(11.5)
                                 .color(TEXT_DIM),
-                        );
-                    }
-                    if let Some(sz) = rel.zip_size {
-                        ui.label(
-                            RichText::new(format!(
-                                "· {} ({})",
-                                rel.zip_name.as_deref().unwrap_or("pacote .zip"),
-                                updater::format_mb(sz)
-                            ))
-                            .size(11.5)
-                            .color(TEXT_DIM),
                         );
                     }
 

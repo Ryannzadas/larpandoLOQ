@@ -92,6 +92,11 @@ pub struct InstallOutcome {
 }
 
 #[derive(Debug, Deserialize)]
+struct GhWebLatest {
+    tag_name: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct GhRelease {
     tag_name: String,
     name: Option<String>,
@@ -195,8 +200,83 @@ fn compare_tag_semver(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Queries GitHub's public Releases API for the latest `larpandoLOQ` release.
+/// Queries GitHub for the latest `larpandoLOQ` release.
+///
+/// Uses GitHub's public web JSON (`releases/latest` with `Accept: application/json`) and Atom feed
+/// (`releases.atom`) FIRST so users behind shared ISP CGNAT IPs never hit the 60 req/hr
+/// unauthenticated `api.github.com` 403 rate limit, falling back to the REST API only if needed.
 pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
+    match check_latest_via_web_and_atom() {
+        Ok(Some(rel)) => return Ok(Some(rel)),
+        Ok(None) => return Ok(None),
+        Err(web_err) => match check_latest_via_rest_api() {
+            Ok(res) => return Ok(res),
+            Err(_) => return Err(web_err),
+        },
+    }
+}
+
+fn check_latest_via_web_and_atom() -> Result<Option<ReleaseInfo>, String> {
+    let ua = format!("larpandoLOQ-launcher/{LAUNCHER_VERSION}");
+
+    // 1. Authoritative latest release tag via github.com (no API rate limit).
+    let latest_url = format!("https://github.com/{REPO_SLUG}/releases/latest");
+    let web_tag = match ureq::get(&latest_url)
+        .set("User-Agent", &ua)
+        .set("Accept", "application/json")
+        .timeout(Duration::from_secs(12))
+        .call()
+    {
+        Ok(r) => r
+            .into_json::<GhWebLatest>()
+            .ok()
+            .map(|j| j.tag_name.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        Err(ureq::Error::Status(404, _)) => return Ok(None),
+        Err(e) => return Err(format!("Não foi possível consultar o GitHub: {e}")),
+    };
+
+    // 2. Fetch public Atom feed for title, publish date, and release notes (also no API rate limit).
+    let atom_url = format!("https://github.com/{REPO_SLUG}/releases.atom");
+    let atom_xml = ureq::get(&atom_url)
+        .set("User-Agent", &ua)
+        .timeout(Duration::from_secs(12))
+        .call()
+        .ok()
+        .and_then(|r| r.into_string().ok());
+
+    let parsed_atom = atom_xml
+        .as_deref()
+        .and_then(|xml| parse_atom_release(xml, web_tag.as_deref()));
+
+    let tag_name = match web_tag.or_else(|| parsed_atom.as_ref().map(|a| a.tag_name.clone())) {
+        Some(t) => t,
+        None => return Ok(None),
+    };
+
+    let zip_name = "larpandoLOQ-pack.zip".to_string();
+    let zip_url = format!("https://github.com/{REPO_SLUG}/releases/download/{tag_name}/{zip_name}");
+    let zip_size = probe_remote_content_length(&zip_url, &ua);
+    let html_url = format!("https://github.com/{REPO_SLUG}/releases/tag/{tag_name}");
+
+    let (name, published_at, body) = match parsed_atom {
+        Some(a) => (a.title, a.updated, a.body),
+        None => (format!("larpandoLOQ {tag_name}"), None, String::new()),
+    };
+
+    Ok(Some(ReleaseInfo {
+        tag_name,
+        name,
+        body,
+        published_at,
+        html_url,
+        zip_url: Some(zip_url),
+        zip_name: Some(zip_name),
+        zip_size,
+    }))
+}
+
+fn check_latest_via_rest_api() -> Result<Option<ReleaseInfo>, String> {
     let url = format!("https://api.github.com/repos/{REPO_SLUG}/releases/latest");
     let resp = ureq::get(&url)
         .set("User-Agent", &format!("larpandoLOQ-launcher/{LAUNCHER_VERSION}"))
@@ -227,6 +307,128 @@ pub fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
         Err(ureq::Error::Status(404, _)) => Ok(None),
         Err(e) => Err(format!("Não foi possível consultar o GitHub: {e}")),
     }
+}
+
+fn probe_remote_content_length(url: &str, ua: &str) -> Option<u64> {
+    let resp = ureq::head(url)
+        .set("User-Agent", ua)
+        .timeout(Duration::from_secs(5))
+        .call()
+        .ok()?;
+    resp.header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AtomReleaseEntry {
+    tag_name: String,
+    title: String,
+    updated: Option<String>,
+    body: String,
+}
+
+fn parse_atom_release(xml: &str, wanted_tag: Option<&str>) -> Option<AtomReleaseEntry> {
+    let mut first: Option<AtomReleaseEntry> = None;
+    let mut rest = xml;
+    while let Some(start) = rest.find("<entry>") {
+        let after_start = &rest[start + "<entry>".len()..];
+        let Some(end) = after_start.find("</entry>") else {
+            break;
+        };
+        let entry_xml = &after_start[..end];
+        rest = &after_start[end + "</entry>".len()..];
+
+        let tag_name = extract_tag_from_atom_entry(entry_xml)?;
+        let title = extract_xml_tag_text(entry_xml, "title")
+            .map(|s| decode_html_entities(&s))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("larpandoLOQ {tag_name}"));
+        let updated = extract_xml_tag_text(entry_xml, "updated").filter(|s| !s.is_empty());
+        let body = extract_xml_tag_text(entry_xml, "content")
+            .map(|s| decode_html_entities(&html_to_plain_notes(&decode_html_entities(&s))))
+            .unwrap_or_default();
+
+        let parsed = AtomReleaseEntry {
+            tag_name,
+            title,
+            updated,
+            body,
+        };
+        if let Some(target) = wanted_tag {
+            if parsed.tag_name.eq_ignore_ascii_case(target) {
+                return Some(parsed);
+            }
+        }
+        if first.is_none() {
+            first = Some(parsed);
+        }
+    }
+    first
+}
+
+fn extract_tag_from_atom_entry(entry_xml: &str) -> Option<String> {
+    if let Some(idx) = entry_xml.find("/releases/tag/") {
+        let tail = &entry_xml[idx + "/releases/tag/".len()..];
+        let end = tail.find(['"', '\'', '<', ' ', '&']).unwrap_or(tail.len());
+        let tag = tail[..end].trim();
+        if !tag.is_empty() {
+            return Some(tag.to_string());
+        }
+    }
+    if let Some(id_text) = extract_xml_tag_text(entry_xml, "id")
+        && let Some(tag) = id_text.rsplit('/').next()
+        && !tag.is_empty()
+    {
+        return Some(tag.trim().to_string());
+    }
+    None
+}
+
+fn extract_xml_tag_text(xml: &str, tag: &str) -> Option<String> {
+    let open_prefix = format!("<{tag}");
+    let close_tag = format!("</{tag}>");
+    let start_idx = xml.find(&open_prefix)?;
+    let after_open = &xml[start_idx + open_prefix.len()..];
+    let gt_idx = after_open.find('>')?;
+    let content_start = &after_open[gt_idx + 1..];
+    let end_idx = content_start.find(&close_tag)?;
+    Some(content_start[..end_idx].trim().to_string())
+}
+
+fn decode_html_entities(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+}
+
+fn html_to_plain_notes(html: &str) -> String {
+    // Preserve readable structure from GitHub's Atom HTML release notes before stripping tags.
+    let structured = html
+        .replace("<li", "\n- <li")
+        .replace("</li>", "\n")
+        .replace("</p>", "\n")
+        .replace("</h3>", "\n")
+        .replace("</h2>", "\n")
+        .replace("</h1>", "\n")
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n");
+
+    let mut out = String::with_capacity(structured.len());
+    let mut in_tag = false;
+    for ch in structured.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Downloads a release `.zip` from GitHub with live progress reporting, safely extracts runtime
@@ -807,5 +1009,25 @@ mod tests {
         let md = "### Novidades\n- **Auto-update** com `reinício`\n---\n| Col |\n|---|\n- Fix 2";
         let out = summarize_release_notes(md, 4);
         assert_eq!(out, vec!["Novidades", "- Auto-update com reinício", "- Fix 2"]);
+    }
+
+    #[test]
+    fn atom_feed_parser_extracts_tag_title_date_and_clean_notes() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1491573214/v0.1.5-loq</id>
+    <updated>2026-12-11T18:50:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/Ryannzadas/larpandoLOQ/releases/tag/v0.1.5-loq"/>
+    <title>larpandoLOQ v0.1.5-loq (Sem limite 403)</title>
+    <content type="html">&lt;h3&gt;Novidades&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Sem erro 403:&lt;/strong&gt; checa via Atom &amp;amp; Web.&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+</feed>"#;
+        let parsed = parse_atom_release(xml, Some("v0.1.5-loq")).expect("atom entry");
+        assert_eq!(parsed.tag_name, "v0.1.5-loq");
+        assert_eq!(parsed.title, "larpandoLOQ v0.1.5-loq (Sem limite 403)");
+        assert_eq!(parsed.updated.as_deref(), Some("2026-12-11T18:50:00Z"));
+        let notes = summarize_release_notes(&parsed.body, 4);
+        assert_eq!(notes, vec!["Novidades", "- Sem erro 403: checa via Atom & Web."]);
     }
 }

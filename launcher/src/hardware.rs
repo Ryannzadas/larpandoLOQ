@@ -240,7 +240,29 @@ pub fn tail_latest_play_log(root: &Path, max_lines: usize) -> String {
     };
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(max_lines);
-    lines[start..].join("\n")
+    strip_ansi_codes(&lines[start..].join("\n"))
+}
+
+/// Removes ANSI CSI terminal color escape sequences (e.g. `\x1b[2m`, `\x1b[32m`, `\x1b[0m`)
+/// so `logs/play.log` displays cleanly inside the egui console viewer.
+pub fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Parses gameplay FPS / VRAM summary from `logs/play.log` (or live `logs/play.log.err`).
@@ -337,5 +359,14 @@ INFO larp_gpu::host:   card memory, the system's count: the card's own in use 39
     fn onedrive_detection_catches_standard_paths() {
         assert!(path_is_in_onedrive(Path::new(r"C:\Users\joana\OneDrive\Desktop\Larp")));
         assert!(!path_is_in_onedrive(Path::new(r"D:\Larp")));
+    }
+
+    #[test]
+    fn strip_ansi_codes_removes_tracing_color_escapes() {
+        let raw = "\x1b[2m2026-12-11T18:12:25Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mlarp_gpu::host\x1b[0m: 60.0 fps";
+        assert_eq!(
+            strip_ansi_codes(raw),
+            "2026-12-11T18:12:25Z  INFO larp_gpu::host: 60.0 fps"
+        );
     }
 }
