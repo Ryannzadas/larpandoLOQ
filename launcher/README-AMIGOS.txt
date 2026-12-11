@@ -7,6 +7,8 @@ COMO INSTALAR EM 1 MINUTO:
 
 1. Extraia esta pasta FORA do OneDrive (recomendado: D:\Larp).
 2. Abra o arquivo:  larpandoLOQ-launcher.exe
+   (o launcher usa o Microsoft Edge WebView2, que ja vem no Windows 10/11;
+   se a janela nao abrir, instale o "WebView2 Runtime" no site da Microsoft.)
 3. Va na aba "Setup do PC":
    - Clique em "Procurar..." e selecione a pasta do jogo
      (a pasta que contem game_scarlett_master.exe).

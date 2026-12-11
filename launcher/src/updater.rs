@@ -17,7 +17,7 @@ const VERSION_FILE: &str = "VERSION.txt";
 const UPDATE_NOTICE_FILE: &str = ".update-applied.json";
 const MAX_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ReleaseInfo {
     pub tag_name: String,
     pub name: String,
@@ -29,7 +29,7 @@ pub struct ReleaseInfo {
     pub zip_size: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InstalledVersion {
     pub tag: String,
     pub commit: Option<String>,
@@ -943,7 +943,7 @@ mod tests {
             zw.start_file("bin/larp.exe", opts).unwrap();
             zw.write_all(b"NEW_LARP_EXE").unwrap();
             zw.start_file("BUILD.txt", opts).unwrap();
-            zw.write_all(b"Release: v0.1.5-loq\nCommit: deadbeef1234\n").unwrap();
+            zw.write_all(b"Release: v9.9.9-loq\nCommit: deadbeef1234\n").unwrap();
             zw.start_file("options.ini", opts).unwrap();
             zw.write_all(b"SHOULD_NOT_OVERWRITE").unwrap();
             zw.finish().unwrap();
@@ -974,7 +974,7 @@ mod tests {
         );
 
         let installed = read_installed_version(&dir);
-        assert_eq!(installed.tag, "v0.1.5-loq");
+        assert_eq!(installed.tag, "v9.9.9-loq");
         assert_eq!(installed.short_commit(), Some("deadbeef"));
 
         let _ = fs::remove_dir_all(&dir);

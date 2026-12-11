@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Launcher do larpandoLOQ, fork otimizado para Lenovo LOQ e placas de 4 GB de VRAM.">
+  <title>larpandoLOQ</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M6 4v16h12" /><path class="slash" d="M13 4l5 8" /></svg>
+        </span>
+        <span class="brand-name" data-tauri-drag-region>larpando<b>LOQ</b></span>
+      </div>
+      <div class="titlebar-mid" data-tauri-drag-region></div>
+      <div class="titlebar-right">
+        <span class="chip mono" id="tb-version">—</span>
+        <button class="win-btn" id="win-min" title="Minimizar" aria-label="Minimizar">
+          <svg viewBox="0 0 12 12"><path d="M2 6h8" /></svg>
+        </button>
+        <button class="win-btn" id="win-max" title="Maximizar" aria-label="Maximizar">
+          <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
+        </button>
+        <button class="win-btn close" id="win-close" title="Fechar" aria-label="Fechar">
+          <svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="rail">
+        <nav class="nav" id="nav"></nav>
+        <div class="rail-foot" id="rail-foot"></div>
+      </aside>
+
+      <main class="main" id="main">
+        <div class="view" id="view"></div>
+      </main>
+    </div>
+
+    <footer class="dock" id="dock" hidden></footer>
+  </div>
+
+  <div class="modal-layer" id="modal" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

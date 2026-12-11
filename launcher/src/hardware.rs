@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Live snapshot of the user's machine and `larpandoLOQ` runtime health.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct SystemSnapshot {
     pub gpu_name: String,
     pub gpu_vram_mb: Option<u64>,
@@ -31,7 +31,7 @@ pub struct SystemSnapshot {
     pub last_play: Option<PlayLogSummary>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct PlayLogSummary {
     pub avg_fps: f32,
     pub peak_fps: f32,

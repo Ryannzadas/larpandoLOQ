@@ -54,13 +54,6 @@ pub enum ConsoleProfile {
 }
 
 impl ConsoleProfile {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SeriesS => "Xbox Series S (Recomendado p/ 4–6 GB)",
-            Self::SeriesX => "Xbox Series X (8 GB+)",
-        }
-    }
-
     pub fn cli_arg(self) -> &'static str {
         match self {
             Self::SeriesS => "series-s",

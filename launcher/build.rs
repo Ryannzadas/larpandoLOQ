@@ -4,20 +4,23 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=ui");
 
-    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR missing"));
-        let ico_path = out_dir.join("larpandoLOQ.ico");
-        let ico_bytes = generate_loq_ico(&[16, 32, 48, 64, 128, 256]);
+    // Procedural icon (no binary asset committed): written to icons/icon.ico (gitignored) so both
+    // tauri-build (Windows resource) and `tauri::generate_context!` (window icon) can read it.
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR missing"));
+    let icons_dir = manifest_dir.join("icons");
+    fs::create_dir_all(&icons_dir).expect("failed to create icons dir");
+    let ico_path = icons_dir.join("icon.ico");
+    let ico_bytes = generate_loq_ico(&[16, 24, 32, 48, 64, 128, 256]);
+    if fs::read(&ico_path).ok().as_deref() != Some(ico_bytes.as_slice()) {
         fs::write(&ico_path, ico_bytes).expect("failed to write generated .ico");
-
-        let mut res = winresource::WindowsResource::new();
-        res.set_icon(ico_path.to_str().expect("valid UTF-8 icon path"));
-        res.set("ProductName", "larpandoLOQ Launcher");
-        res.set("FileDescription", "larpandoLOQ Launcher — Lenovo LOQ / 4 GB VRAM Edition");
-        res.set("CompanyName", "Ryannzadas / larpandoLOQ");
-        res.compile().expect("failed to compile Windows icon resource");
     }
+
+    let attrs = tauri_build::Attributes::new()
+        .windows_attributes(tauri_build::WindowsAttributes::new().window_icon_path(&ico_path));
+    tauri_build::try_build(attrs).expect("tauri-build failed");
 }
 
 /// Procedurally builds a multi-resolution 32-bit RGBA `.ico` file (zero binary assets in git).
