@@ -227,6 +227,52 @@ fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     if raw == 0 { 0 } else { raw.max(AUTO_STREAM_BUDGET_FLOOR) }
 }
 
+/// Maximum allocation size eligible for the small-allocation budget reserve
+/// (`256 KiB`: covers 64 KiB small pages, phone UI/contacts/gallery thumbnails,
+/// map tiles, and small interaction assets while keeping large world textures
+/// and geometry strictly bounded by `g_mem_stream_pool_budget`; ported from #4097).
+const SMALL_RESERVE_MAX_ALLOC: u64 = 256 << 10;
+/// Protected headroom above a lowered `g_mem_stream_pool_budget` reserved
+/// exclusively for small allocations (`<= SMALL_RESERVE_MAX_ALLOC`), clamped
+/// to [`NATIVE_BUDGET`].
+const SMALL_RESERVE_BYTES: u64 = 128 << 20;
+/// The title's native `g_mem_stream_pool_budget` before [`lower_budget`]
+/// lowered it (`0` if never lowered or telemetry unavailable).
+static NATIVE_BUDGET: AtomicU64 = AtomicU64::new(0);
+
+/// Computes the native ceiling stored for the small-allocation reserve:
+/// enabled whenever `lower_budget` lowers the pool (`BUDGET_ASKED` or
+/// `BUDGET_AUTO`) and DXGI adapter budget telemetry (`process_budget > 0`) is
+/// available; unknown process budgets fail closed (`0`, no reserve).
+#[inline]
+fn small_reserve_native_ceiling(from: u8, own: u64, process_budget: u64) -> u64 {
+    if (from == BUDGET_ASKED || from == BUDGET_AUTO) && process_budget > 0 { own } else { 0 }
+}
+
+/// Returns the effective pool budget ceiling for a hand-out of `bytes`:
+/// large allocations always respect `budget`, while small allocations
+/// (`<= SMALL_RESERVE_MAX_ALLOC`) may draw from up to [`SMALL_RESERVE_BYTES`]
+/// above a lowered `budget` (never exceeding `native_budget`) so UI/phone/map
+/// allocations are not starved when large world streams fill `budget`.
+#[inline]
+fn budget_limit_for(bytes: u64, budget: u64, native_budget: u64) -> u64 {
+    if bytes <= SMALL_RESERVE_MAX_ALLOC && native_budget > budget {
+        budget.saturating_add(SMALL_RESERVE_BYTES).min(native_budget)
+    } else {
+        budget
+    }
+}
+
+/// Returns whether a hand-out of `alloc_bytes` (charging `charge_bytes` against
+/// `used`) fits under the effective pool ceiling (`budget_limit_for`). Used by
+/// both `State::slots` (passing `asked` as `alloc_bytes` and `PAGE` as
+/// `charge_bytes`) and `alloc_map_locked` (passing `total` for both).
+#[inline]
+fn allows_handout(used: u64, alloc_bytes: u64, charge_bytes: u64, budget: u64, native_budget: u64) -> bool {
+    let limit = budget_limit_for(alloc_bytes, budget, native_budget);
+    used.saturating_add(charge_bytes) <= limit
+}
+
 /// Where the title's pool budget came from: [`BUDGET_TITLES`] until
 /// [`lower_budget`] lowers it.
 static BUDGET_FROM: AtomicU8 = AtomicU8::new(BUDGET_TITLES);
@@ -307,16 +353,32 @@ fn lower_budget() {
     unsafe { (t.budget as *mut u64).write_volatile(asked) };
     OWN.store(own, Relaxed);
     LOWERED.store(asked, Relaxed);
+    let reserve_ceiling = small_reserve_native_ceiling(from, own, process);
+    NATIVE_BUDGET.store(reserve_ceiling, Relaxed);
     BUDGET_FROM.store(from, Relaxed);
     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
-    tracing::info!(
-        "streamed memory: the title's pool budget lowered from {} MB to {} MB ({}), its category budgets from {} MB to {} MB",
-        own >> 20,
-        asked >> 20,
-        source,
-        mb(0),
-        mb(1)
-    );
+    if reserve_ceiling > asked {
+        let reserve_mb = budget_limit_for(SMALL_RESERVE_MAX_ALLOC, asked, reserve_ceiling).saturating_sub(asked) >> 20;
+        tracing::info!(
+            "streamed memory: the title's pool budget lowered from {} MB to {} MB (+{} MB reserve for <=256 KiB \
+             allocations, {}), its category budgets from {} MB to {} MB",
+            own >> 20,
+            asked >> 20,
+            reserve_mb,
+            source,
+            mb(0),
+            mb(1)
+        );
+    } else {
+        tracing::info!(
+            "streamed memory: the title's pool budget lowered from {} MB to {} MB ({}), its category budgets from {} MB to {} MB",
+            own >> 20,
+            asked >> 20,
+            source,
+            mb(0),
+            mb(1)
+        );
+    }
 }
 
 /// One of the title's category budgets (`category`) once the pool's goes
@@ -936,7 +998,9 @@ impl State {
             }
         }
         let asked = u64::from(n) * SLOT as u64;
-        if t.used() >= t.budget() && !t.lend(PAGE as u64) {
+        if !allows_handout(t.used(), asked, PAGE as u64, t.budget(), NATIVE_BUDGET.load(Relaxed))
+            && !t.lend(PAGE as u64)
+        {
             refuse(REFUSED_BUDGET, asked);
             return None;
         }
@@ -1342,7 +1406,7 @@ unsafe fn alloc_map_locked(t: &Locked, map: *mut u8) -> Result<(), Option<Refusa
     let total = blocks.wrapping_add(u64::from(slots.wrapping_add(0xFFFF) & 0xFFFF_0000));
     t.settle();
     let before = t.loans();
-    if t.used().wrapping_add(total) > t.budget() && !t.lend(total) {
+    if !allows_handout(t.used(), total, total, t.budget(), NATIVE_BUDGET.load(Relaxed)) && !t.lend(total) {
         t.starve();
         refuse(REFUSED_BUDGET, total);
         return Err(Some(RefusalKind::Budget));
@@ -2044,6 +2108,69 @@ mod tests {
         assert_eq!(repaid(3000 * MIB, 2400 * MIB, 1800 * MIB), 2400 * MIB);
     }
 
+    #[test]
+    fn small_alloc_reserve_protects_small_handouts_without_raising_large_cap() {
+        const KIB: u64 = 1 << 10;
+        const MIB: u64 = 1 << 20;
+        let lowered = 2700 * MIB;
+        let native = 3977 * MIB;
+
+        // Small allocations (<= 256 KiB) get up to +128 MiB reserve above a lowered budget.
+        assert_eq!(budget_limit_for(64 * KIB, lowered, native), (2700 + 128) * MIB);
+        assert_eq!(budget_limit_for(256 * KIB, lowered, native), (2700 + 128) * MIB);
+
+        // Large allocations (> 256 KiB) remain strictly bounded by the lowered budget.
+        assert_eq!(budget_limit_for(320 * KIB, lowered, native), lowered);
+        assert_eq!(budget_limit_for(4 * MIB, lowered, native), lowered);
+
+        // Unlowered / native pools never exceed budget.
+        assert_eq!(budget_limit_for(64 * KIB, native, 0), native);
+        assert_eq!(budget_limit_for(64 * KIB, native, native), native);
+
+        // Near-native lowered budget is clamped to the native ceiling.
+        assert_eq!(budget_limit_for(64 * KIB, (3977 - 32) * MIB, native), native);
+
+        // Reserve activates for both explicit and automatic lowered budgets when adapter telemetry exists.
+        assert_eq!(small_reserve_native_ceiling(BUDGET_ASKED, native, 3367 * MIB), native);
+        assert_eq!(small_reserve_native_ceiling(BUDGET_AUTO, native, 3367 * MIB), native);
+        assert_eq!(small_reserve_native_ceiling(BUDGET_ASKED, native, 0), 0);
+        assert_eq!(small_reserve_native_ceiling(BUDGET_TITLES, native, 3367 * MIB), 0);
+
+        // Call-site seam (`allows_handout` used by both `slots()` and `alloc_map_locked()`):
+        assert!(allows_handout(lowered, 64 * KIB, PAGE as u64, lowered, native));
+        assert!(allows_handout(lowered, 256 * KIB, 256 * KIB, lowered, native));
+        assert!(!allows_handout(lowered, 256 * KIB + SLOT as u64, PAGE as u64, lowered, native));
+        assert!(!allows_handout(lowered, 256 * KIB + PAGE as u64, 256 * KIB + PAGE as u64, lowered, native));
+        assert!(!allows_handout((2700 + 128) * MIB, 64 * KIB, PAGE as u64, lowered, native));
+
+        // End-to-end allocator verification via TestArena: at `used == budget`, a 256 KiB map
+        // draws from the protected reserve while a 320 KiB map is refused.
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _arena = TestArena::open(16, (4 * PAGE) as u64);
+        NATIVE_BUDGET.store((16 * PAGE) as u64, Relaxed);
+
+        let mut filler = single_virtual_map((4 * PAGE) as u64);
+        // SAFETY: valid 256 KiB single-chunk map filling the 4-page lowered budget.
+        assert!(unsafe { alloc_map(filler.as_mut_ptr()) });
+        assert_eq!(TEST_USED.load(Relaxed), (4 * PAGE) as u64);
+
+        let mut too_big = single_virtual_map((5 * PAGE) as u64);
+        // SAFETY: 320 KiB (> 256 KiB) must be refused once lowered budget is full.
+        assert!(!unsafe { alloc_map(too_big.as_mut_ptr()) });
+
+        let mut phone_ui = single_virtual_map((4 * PAGE) as u64);
+        // SAFETY: 256 KiB (<= 256 KiB) succeeds via the protected small-allocation reserve.
+        assert!(unsafe { alloc_map(phone_ui.as_mut_ptr()) });
+        assert_eq!(TEST_USED.load(Relaxed), (8 * PAGE) as u64);
+
+        // SAFETY: free live maps cleanly.
+        unsafe {
+            free_map(phone_ui.as_mut_ptr());
+            free_map(filler.as_mut_ptr());
+        }
+        NATIVE_BUDGET.store(0, Relaxed);
+    }
+
     static TEST_SERIAL: Mutex<()> = Mutex::new(());
     static TEST_TITLE_LOCK: AtomicBool = AtomicBool::new(false);
     static TEST_USED: AtomicU64 = AtomicU64::new(0);
@@ -2078,6 +2205,7 @@ mod tests {
             TEST_BUDGET.store(budget, Relaxed);
             TEST_STARVED.store(0, Relaxed);
             TEST_PEAK.store(0, Relaxed);
+            NATIVE_BUDGET.store(0, Relaxed);
             install(
                 Title {
                     lock: std::ptr::addr_of!(TEST_TITLE_LOCK) as usize,
@@ -2110,6 +2238,7 @@ mod tests {
             ARENA[0].store(0, Relaxed);
             ARENA[1].store(0, Relaxed);
             RESERVED.store(0, Relaxed);
+            NATIVE_BUDGET.store(0, Relaxed);
             // SAFETY: `self.base` came from `VirtualAlloc(..., MEM_RESERVE, ...)` and no pager
             // state references it after `*state() = None`.
             let ok = unsafe { VirtualFree(self.base as *mut _, 0, MEM_RELEASE) };

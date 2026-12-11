@@ -17,6 +17,7 @@ Fork otimizado do [LarpCity (`larp`)](https://github.com/larpcity/larp) pensado 
   - Alocador D3D12MA segregado em 4 pools com blocos reduzidos (`16 MiB` permanentes / `8 MiB` transientes) e prioridades de residência WDDM.
   - Cópias shadow (`Class::Placeable`) movidas para **RAM L0 do sistema** (`LARP_LOW_VRAM_COPIES_IN_RAM=1`), poupando ~700 MB de VRAM dedicada.
   - Teto de mip cache (`LARP_KEPT_MIPS_MB=32`), limite de pipelines residentes (`LARP_DRAWN_PIPELINE_LIMIT=1500`) com guarda de VRAM e commit do Windows.
+  - **Reserva protegida de `+128 MiB` para alocações pequenas (`<= 256 KiB`, PR `#4097`):** impede que texturas/geometria grandes bloqueiem a tela do celular, galeria, mapa e interações quando o `stream_budget` lota.
   - **Fix do crash `+0x2279daa` (deadlock de streaming):** empréstimo temporário de emergência durante pausas de prestream quando `card_room_mb = 0`, devolvido automaticamente ao sair da pausa.
   - **Backoff periódico no pager (`#3746` ajustado):** reduz tempestades de recusas sem travar a fila de streaming (interações, props e texturas continuam responsivos).
 - **Modo Sem RT (`LARP_RT=0`, Stand-In 4 GB):**
