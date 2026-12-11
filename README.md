@@ -21,7 +21,7 @@ Fork otimizado do [LarpCity (`larp`)](https://github.com/larpcity/larp) pensado 
   - **Fix do crash `+0x2279daa` (deadlock de streaming):** empréstimo temporário de emergência durante pausas de prestream quando `card_room_mb = 0`, devolvido automaticamente ao sair da pausa.
   - **Backoff periódico no pager (`#3746` ajustado):** reduz tempestades de recusas sem travar a fila de streaming (interações, props e texturas continuam responsivos).
 - **Modo Sem RT (`LARP_RT=0`, Stand-In 4 GB):**
-  - Zera a VRAM de BVH/Ray Tracing (~1,2 GB livres), pula 11 compute passes mortos e usa stand-ins leves de iluminação indireta e reflexos (~1,1 ms), **mantendo DLSS + NVIDIA Reflex + MVFG 2x** com cache de shaders isolado.
+  - Zera a VRAM de BVH/Ray Tracing (~1,2 GB livres), mantém barreira UAV do `MaterialTilesInitial` (evitando flicker nas bordas sem apagar telas emissivas de TV/celular) e usa stand-ins leves de iluminação indireta e reflexos (~1,1 ms), **mantendo DLSS + NVIDIA Reflex + MVFG 2x** com cache de shaders isolado.
 - **Pacote Turbo de CPU (`x86-64-v3` AVX2/FMA/BMI2 + Fat LTO):**
   - Reuso de buffers de draw (`-46%` tempo de bind) e descompressão rANS BCPack com **AVX2 SIMD**.
 - **Launcher nativo (`larpandoLOQ-launcher.exe`):**
