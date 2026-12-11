@@ -483,9 +483,9 @@ impl eframe::App for LauncherApp {
                 // Bottom pinned GitHub + Version/Update card (top-down with spacer so inner vertical frame never expands)
                 let avail = self.release_availability();
                 let footer_h = if avail == Some(UpdateAvailability::Available) {
-                    126.0
+                    152.0
                 } else {
-                    118.0
+                    144.0
                 };
                 ui.add_space((ui.available_height() - footer_h).max(16.0));
 
