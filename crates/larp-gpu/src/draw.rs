@@ -4418,9 +4418,6 @@ impl State {
             once!("dispatch: dropped, with a graphics pipeline");
             return;
         }
-        if p.no_rt_skip {
-            return;
-        }
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
@@ -7226,9 +7223,6 @@ impl State {
                 p.compute, p.mesh, self.topology
             ));
             return false;
-        }
-        if p.no_rt_skip {
-            return true;
         }
         let len = u64::from(stride) * u64::from(max.max(1));
         let Some(args) = self.memo.find(arguments, len, Asker::Indirect) else {
