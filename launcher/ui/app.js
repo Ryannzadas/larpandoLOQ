@@ -244,6 +244,9 @@ function renderModal() {
   </div>`;
 }
 
+/** Tira marcadores de lista que vieram do Markdown da release ("- ", "* ", "• "). */
+const noteLine = (l) => String(l).replace(/^\s*(?:[-*•]\s+)+/, "");
+
 /* ---------------------------------------------------------------- Banners comuns */
 function bannersHtml() {
   if (!V) return "";
@@ -253,7 +256,7 @@ function bannersHtml() {
     out += `<div class="banner ok"><span class="dot ok"></span>
       <div class="grow"><div class="title">${esc(n.title)} · <span class="mono">${esc(n.badge)}</span></div>
         <div class="text">${esc(n.detail)}</div>
-        ${n.notes.length ? `<ul>${n.notes.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}</div>
+        ${n.notes.length ? `<ul>${n.notes.map((l) => `<li>${esc(noteLine(l))}</li>`).join("")}</ul>` : ""}</div>
       <button class="btn sm ghost" data-tab="console">Novidades</button>
       <button class="btn sm success" data-act="dismiss">Entendi</button></div>`;
   } else if (V.availability === "available" && V.release && !V.installing && tab !== "console") {
@@ -391,6 +394,16 @@ function mountSetup(view) {
       </div></div>`;
 }
 
+/** Resume a saída do `larp.exe nv-profile` (que traz o caminho completo do exe) em uma linha curta. */
+function nvSummary(detail) {
+  const d = String(detail || "");
+  const profile = d.match(/profile "([^"]+)"/);
+  const heap = d.match(/shader heap (\d+ MiB)/i);
+  if (profile && heap) return `Perfil "${profile[1]}" com ${heap[1]} de shader heap.`;
+  if (heap) return `Shader heap de ${heap[1]}.`;
+  return d.length > 90 ? d.slice(0, 90) + "…" : d;
+}
+
 function check(cls, ico, title, desc, action = "") {
   return `<div class="check ${cls}"><span class="ci">${I[ico]}</span><div style="min-width:0"><div class="t">${title}</div><div class="d">${desc}</div>${action}</div></div>`;
 }
@@ -420,7 +433,7 @@ function updateSetup() {
         `<button class="btn sm primary" data-act="nv">Aplicar (admin)</button>`));
     } else {
       list.push(check(s.nv_profile_ok ? "ok" : "warn", "chip", s.nv_profile_ok ? "Shader Heap NVIDIA aplicado" : "Shader Heap não verificado",
-        esc(s.nv_profile_detail || "")));
+        esc(nvSummary(s.nv_profile_detail))));
     }
     list.push(check(V.missing.length ? "err" : "ok", "download", V.missing.length ? "Faltam arquivos de runtime" : "Runtimes completos",
       V.missing.length ? esc(V.missing.join(", ")) : "larp.exe, D3D12, DLSS, FSR e shader-replace no lugar."));
@@ -564,7 +577,7 @@ function updateConsole() {
         <div class="m">${r ? [r.date, r.size].filter(Boolean).map(esc).join(" · ") || esc(r.name) : "Ainda não carregado"}</div></div>
     </div>
     ${V.releaseErr ? `<div class="err-text">${esc(V.releaseErr)}</div>` : ""}
-    ${r && r.notes.length ? `<div class="notes"><div class="eyebrow">O que mudou · ${esc(r.name)}</div><ul>${r.notes.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
+    ${r && r.notes.length ? `<div class="notes"><div class="eyebrow">O que mudou · ${esc(r.name)}</div><ul>${r.notes.map((l) => `<li>${esc(noteLine(l))}</li>`).join("")}</ul></div>` : ""}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:12px">
       <span class="subtle" style="font-size:12px">Atualiza bin\\larp.exe, shader-replace\\, BUILD.txt e o próprio launcher. Saves, cache e configs ficam.</span>
       ${installBtn}</div>`;

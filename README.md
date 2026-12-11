@@ -1,168 +1,248 @@
-# larpandoLOQ
+<div align="center">
 
-[![Build RTX 2050 4GB](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/rtx2050-build.yml/badge.svg?branch=rtx2050-4gb)](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/rtx2050-build.yml)
-[![Launcher Fast Build](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/launcher-build.yml/badge.svg?branch=rtx2050-4gb)](https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/launcher-build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/Ryannzadas/larpandoLOQ?label=release)](https://github.com/Ryannzadas/larpandoLOQ/releases/latest)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-crimson.svg)](LICENSE)
+<img src=".github/readme/banner.webp" alt="larpandoLOQ: fork do larp afinado pra notebooks de 4 GB de VRAM, com launcher próprio" width="100%">
 
-Fork otimizado do [LarpCity (`larp`)](https://github.com/larpcity/larp) pensado especialmente para **notebooks com 4 GB de VRAM e 16 GB de RAM** — desenvolvido e testado em um **Lenovo LOQ (RTX 2050 4 GB + Core i5-12450H + 16 GB RAM)**, mas compatível com qualquer PC/notebook Windows NVIDIA x64 (4 GB, 6 GB ou 8 GB+) graças ao **Launcher nativo com perfis em 1 clique**.
+<a href="https://github.com/Ryannzadas/larpandoLOQ/releases/latest"><img src="https://img.shields.io/badge/BAIXAR_A_%C3%9ALTIMA_VERS%C3%83O-eb3b52?style=for-the-badge&logo=github&logoColor=white" alt="Baixar a última versão"></a>
 
-> **Aviso importante:** este repositório e seus arquivos de Release **não contêm arquivos do jogo, código proprietário, saves, caches nem DLLs proprietárias** (`D3D12`, `DLSS`, `FSR`). Você precisa ter sua própria cópia do título de Xbox Series e importar as bibliotecas de runtime de uma pasta `Larp` existente (o próprio launcher faz isso em 1 clique).
+<a href="https://github.com/Ryannzadas/larpandoLOQ/releases/latest"><img src="https://img.shields.io/github/v/release/Ryannzadas/larpandoLOQ?label=release&color=eb3b52&style=flat-square" alt="Última release"></a> <a href="https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/rtx2050-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ryannzadas/larpandoLOQ/rtx2050-build.yml?branch=rtx2050-4gb&label=build%20larp.exe&style=flat-square" alt="Build do larp.exe"></a> <a href="https://github.com/Ryannzadas/larpandoLOQ/actions/workflows/launcher-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ryannzadas/larpandoLOQ/launcher-build.yml?branch=rtx2050-4gb&label=build%20launcher&style=flat-square" alt="Build do launcher"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-GPL--3.0--or--later-3a3242?style=flat-square" alt="Licença GPL-3.0-or-later"></a>
 
----
+<img src="https://img.shields.io/badge/Rust-1a1a1a?style=flat-square&logo=rust&logoColor=white" alt="Rust"> <img src="https://img.shields.io/badge/Tauri_2-1a1a1a?style=flat-square&logo=tauri&logoColor=24C8DB" alt="Tauri 2"> <img src="https://img.shields.io/badge/WebView2-1a1a1a?style=flat-square&logo=microsoftedge&logoColor=0078D7" alt="WebView2"> <img src="https://img.shields.io/badge/Direct3D_12-1a1a1a?style=flat-square&logo=windows&logoColor=white" alt="Direct3D 12"> <img src="https://img.shields.io/badge/NVIDIA_DLSS-1a1a1a?style=flat-square&logo=nvidia&logoColor=76B900" alt="NVIDIA DLSS">
 
-## O que o larpandoLOQ melhora em placas de 4 GB VRAM
+</div>
 
-- **Pacote de Sobrevivência 4 GB VRAM:**
-  - Alocador D3D12MA segregado em 4 pools com blocos reduzidos (`16 MiB` permanentes / `8 MiB` transientes) e prioridades de residência WDDM.
-  - Cópias shadow (`Class::Placeable`) movidas para **RAM L0 do sistema** (`LARP_LOW_VRAM_COPIES_IN_RAM=1`), poupando ~700 MB de VRAM dedicada.
-  - Teto de mip cache (`LARP_KEPT_MIPS_MB=32`), limite de pipelines residentes (`LARP_DRAWN_PIPELINE_LIMIT=1500`) com guarda de VRAM e commit do Windows.
-  - **Reserva protegida de `+128 MiB` para alocações pequenas (`<= 256 KiB`, PR `#4097`):** impede que texturas/geometria grandes bloqueiem a tela do celular, galeria, mapa e interações quando o `stream_budget` lota.
-  - **Fix do crash `+0x2279daa` (deadlock de streaming):** empréstimo temporário de emergência durante pausas de prestream quando `card_room_mb = 0`, devolvido automaticamente ao sair da pausa.
-  - **Backoff periódico no pager (`#3746` ajustado):** reduz tempestades de recusas sem travar a fila de streaming (interações, props e texturas continuam responsivos).
-- **Modo Sem RT (`LARP_RT=0`, Stand-In 4 GB):**
-  - Zera a VRAM de BVH/Ray Tracing (~1,2 GB livres), mantém barreira UAV do `MaterialTilesInitial` (evitando flicker nas bordas sem apagar telas emissivas de TV/celular) e usa stand-ins leves de iluminação indireta e reflexos (~1,1 ms), **mantendo DLSS + NVIDIA Reflex + MVFG 2x** com cache de shaders isolado.
-- **Pacote Turbo de CPU (`x86-64-v3` AVX2/FMA/BMI2 + Fat LTO):**
-  - Reuso de buffers de draw (`-46%` tempo de bind) e descompressão rANS BCPack com **AVX2 SIMD**.
-- **Launcher nativo (`larpandoLOQ-launcher.exe`):**
-  - Interface obsidian leve em Rust (`egui`), **Configurações Rápidas** com salvamento automático direto na tela inicial, **4 perfis em 1 clique**, diagnóstico de Windows/GPU, importador de DLLs/saves e atualizador direto do GitHub.
+<br>
 
----
+## 🏁 Na garagem
 
-## Passo a Passo: Instalação (Primeira Vez)
+O **larpandoLOQ** é um fork do [LarpCity (`larp`)](https://github.com/larpcity/larp) acertado peça por peça pra **notebooks com 4 GB de VRAM e 16 GB de RAM**. Foi montado e testado num **Lenovo LOQ** (RTX 2050 4 GB, Core i5-12450H, 16 GB de RAM), mas roda em qualquer PC ou notebook Windows NVIDIA x64 de 4, 6 ou 8 GB ou mais, porque o launcher já traz um perfil pronto pra cada placa.
 
-Siga esta ordem — leva menos de 3 minutos:
+<p align="center">
+  <img src=".github/readme/jogar.webp" alt="Tela Jogar do launcher: fundo de pontos interativo, botão JOGAR e cards com a placa de vídeo, a pasta do jogo, os runtimes e o FPS da última sessão" width="88%">
+</p>
 
-### 1. Pré-requisitos no Windows
-- Windows 10 ou Windows 11 64-bit com placa **NVIDIA RTX** (4 GB+ VRAM) e driver atualizado.
-- [Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) instalado.
-- Sua pasta do jogo (contendo `game_scarlett_master.exe` e os arquivos `.rpf`).
-- Uma pasta de um **Larp oficial** já baixado (somente para importar as DLLs `D3D12\`, `dlss\` e `fsr\` no passo 4).
+> [!IMPORTANT]
+> Este repositório e os arquivos das Releases **não trazem arquivos do jogo, código proprietário, saves, caches nem DLLs proprietárias** (`D3D12`, `DLSS`, `FSR`). Você precisa da sua própria cópia do título de Xbox Series e de uma pasta de um `Larp` que já funciona, de onde o launcher importa as bibliotecas em 1 clique.
 
-### 2. Baixar e Extrair (FORA do OneDrive!)
-1. Acesse a aba **[Releases](https://github.com/Ryannzadas/larpandoLOQ/releases/latest)** aqui no GitHub e baixe o arquivo **`larpandoLOQ-pack.zip`**.
-2. Extraia o `.zip` para uma pasta curta **fora do OneDrive** — de preferência no SSD secundário ou raiz do disco:
-   - Recomendado: **`D:\Larp`** (ou `C:\Larp`).
-   - **Evite** colocar na Área de Trabalho/Documentos se o OneDrive sincronizar essas pastas (causa travamentos no cache de ~90 mil shaders).
+<br>
 
-### 3. Vincular a Pasta do Jogo
-1. Abra o **`larpandoLOQ-launcher.exe`** dentro da pasta que você extraiu.
-2. Clique em **`Setup do PC`** no menu lateral esquerdo.
-3. Em **PASTA DO JOGO**, clique em **`Procurar...`** e selecione a pasta onde está o `game_scarlett_master.exe`.
-4. O selo ao lado vai ficar verde (**`VINCULADA`**).
+## 🔧 Ficha técnica
 
-### 4. Importar as DLLs de Runtime (e Saves, se quiser)
-1. Ainda na aba **`Setup do PC`**, no bloco **BIBLIOTECAS DE RUNTIME (D3D12, DLSS, FSR)**:
-2. Marque **`Importar saves e storage juntos`** se quiser trazer seu progresso de outra instalação do Larp.
-3. Clique em **`Importar DLLs de outra pasta...`** e selecione a pasta principal (ou a pasta `bin\`) do seu Larp existente.
-4. O launcher copia automaticamente `D3D12\`, `dlss\`, `fsr\` e as DLLs MSVC para `bin\`. O selo fica verde (**`INSTALADAS`**).
+O que foi mexido no motor pra caber em 4 GB de VRAM sem engasgar:
 
-### 5. Otimizações do Windows em 1 Clique (MUITO IMPORTANTE!)
-Ainda na aba **`Setup do PC`**, no bloco **OTIMIZAÇÕES DO WINDOWS & ATALHOS**:
-
-1. Clique em **`NVIDIA Shader Heap 1024 MiB (Admin)`** e aceite o UAC.
-   - *Evita o crash `0x887A0005` (Device Lost) em placas NVIDIA.*
-2. Clique em **`Exclusão Defender p/ cache\ (Admin)`** e aceite o UAC.
-   - *Evita o Windows Defender escanear dezenas de milhares de blobs de shader a cada boot.*
-3. **Se o seu PC/notebook tem 16 GB de RAM:** clique em **`Memória Virtual (Pagefile)`**:
-   - Vá na aba **Avançado** → **Desempenho (Configurações)** → **Avançado** → **Memória virtual (Alterar...)**.
-   - Desmarque *"Gerenciar automaticamente..."*.
-   - No SSD com mais espaço (ex.: `D:`), selecione **Tamanho personalizado**:
-     - **Tamanho inicial:** `16384` MB
-     - **Tamanho máximo:** `32768` MB
-   - Clique em **Definir** → **OK** e reinicie o Windows.
-4. **Se o notebook tem GPU integrada + NVIDIA dedicada (ex.: Lenovo LOQ):**
-   - Abra **Configurações do Windows → Sistema → Tela → Elementos gráficos**.
-   - Adicione `D:\Larp\bin\larp.exe` e marque **Alto desempenho (NVIDIA RTX ...)**.
-
----
-
-## Passo a Passo: Configuração Ideal
-
-### 1. Escolher o Perfil em 1 Clique
-No launcher, abra a aba **`Perfis`** e clique em **`Aplicar este perfil`** no card da sua placa:
-
-| Perfil | Placas Indicadas | Principais Ajustes |
+| Peça | O que faz | Resultado |
 |---|---|---|
-| **LOQ 4 GB Turbo (Sem RT)** ⭐ | **RTX 2050 / 3050 4 GB** (Lenovo LOQ, Nitro, etc.) | Series S · **Sem RT** (`LARP_RT=0`) · 720p DLSS Performance · MVFG 2x · Texturas `-2 níveis` · Stream `2700 MB` · Draw calls otimizados |
-| **LOQ 4 GB (Com RT)** | RTX 2050 / 3050 4 GB (quem quer manter RT ligado) | Series S · RT ON · 720p DLSS Performance · MVFG 2x · Cópias em RAM L0 · Stream `2600 MB` |
-| **Notebook 6 GB** | RTX 3050 6 GB / RTX 4050 6 GB | Series S · RT ON · 1080p DLSS Balanced · MVFG 2x · Texturas `-1 nível` · Stream `3000 MB` |
-| **PC / Note 8 GB+** | RTX 3060 / 4060 / 3070+ | Series X · RT ON · 1080p DLSS Quality · Texturas Full · Stream `Auto` |
+| **Alocador D3D12MA em 4 pools** | Blocos menores (`16 MiB` fixos e `8 MiB` temporários) e prioridade de residência no WDDM | Menos VRAM desperdiçada em blocos meio vazios |
+| **Cópias de shadow na RAM** | Move as cópias `Class::Placeable` pra RAM do sistema (`LARP_LOW_VRAM_COPIES_IN_RAM=1`) | ~700 MB de VRAM dedicada livres |
+| **Tetos de cache** | Mip cache em `LARP_KEPT_MIPS_MB=32` e pipelines residentes em `LARP_DRAWN_PIPELINE_LIMIT=1500`, com guarda de VRAM e do commit do Windows | VRAM sob controle em áreas cheias |
+| **Reserva de `+128 MiB` pra alocações pequenas** (PR `#4097`) | Garante espaço pra alocações de até `256 KiB` quando o `stream_budget` lota | Celular, galeria, mapa e interações não ficam pretos |
+| **Fix do crash `+0x2279daa`** | Empréstimo de emergência durante pausas de prestream com `card_room_mb = 0`, devolvido ao sair da pausa | Fim do deadlock de streaming |
+| **Backoff no pager** (`#3746` ajustado) | Espaça as recusas periódicas sem travar a fila | Props e texturas continuam carregando |
+| **Modo Sem RT** (`LARP_RT=0`) | Zera a BVH de Ray Tracing, mantém a barreira do `MaterialTilesInitial` e usa iluminação e reflexos stand-in (~1,1 ms) | ~1,2 GB de VRAM livres, com DLSS, Reflex e MVFG 2× |
+| **CPU `x86-64-v3` + Fat LTO** | AVX2, FMA e BMI2, reuso de buffers de draw e descompressão rANS BCPack em SIMD | −46% no tempo de bind |
+| **Launcher próprio** | Rust + Tauri 2 (WebView2): perfis em 1 clique, diagnóstico do PC, importador e atualizador | Configura tudo sem editar `.ini` |
 
-### 2. Ajustes Rápidos na Tela Inicial (`Jogar`)
-Todas as opções na tela **`Jogar`** salvam automaticamente assim que você clica:
+<br>
 
-- **Perfil do Console:** `Series S` (use `Series X` apenas em 8 GB+ VRAM).
-- **Resolução:** `1280 × 720 (720p)` em 4 GB VRAM para manter VRAM abaixo de 4 GB e FPS alto.
-- **Upscaler:** `DLSS` + `Performance` (ou `Balanced` se quiser mais nitidez sobrando GPU).
-- **Frame Generation:** `2x` + **`MVFG`** (o MVFG usa apenas **8 MB de VRAM**, contra ~62 MB do FSR FG — perfeito pra 4 GB!).
+## 🛞 Pit stop: instalação
+
+Leva uns 3 minutos. Antes da largada, confira:
+
+- Windows 10 ou 11 de 64 bits, placa **NVIDIA RTX** (4 GB de VRAM ou mais) e driver atualizado.
+- [Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) instalado.
+- **Microsoft Edge WebView2**, que já vem no Windows 10 e 11. Se o launcher não abrir, instale o "WebView2 Runtime" no site da Microsoft.
+- A pasta do jogo (com o `game_scarlett_master.exe` e os `.rpf`).
+- Uma pasta de um **Larp oficial**, só pra importar as DLLs na volta 3.
+
+### Volta 1 · Baixar e extrair fora do OneDrive
+
+1. Na aba **[Releases](https://github.com/Ryannzadas/larpandoLOQ/releases/latest)**, baixe o **`larpandoLOQ-pack.zip`**.
+2. Extraia numa pasta curta **fora do OneDrive**, de preferência no SSD secundário: **`D:\Larp`** (ou `C:\Larp`).
+3. Evite a Área de Trabalho e os Documentos se o OneDrive sincroniza essas pastas: ele trava o cache de ~90 mil shaders.
+
+### Volta 2 · Vincular a pasta do jogo
+
+<img src=".github/readme/setup.webp" alt="Aba Setup do PC: diagnóstico do sistema em grade e o campo da pasta do jogo com o selo Vinculada" width="100%">
+
+1. Abra o **`larpandoLOQ-launcher.exe`** e clique em **Setup do PC** no menu.
+2. O **diagnóstico** confere sozinho a placa, a RAM, o disco, o OneDrive, o overlay da NVIDIA, o plano de energia, o shader heap e os runtimes. O que estiver amarelo tem dica do lado.
+3. Em **Pasta do jogo**, clique em **Procurar…** e escolha a pasta do `game_scarlett_master.exe`. O selo fica verde: **Vinculada**.
+
+### Volta 3 · Importar as DLLs e otimizar o Windows
+
+<img src=".github/readme/setup-dlls.webp" alt="Bibliotecas de runtime com o botão Importar de outra pasta e a grade de otimizações do Windows" width="100%">
+
+1. Em **Bibliotecas de runtime**, marque **Trazer saves e storage juntos** se quiser trazer seu progresso.
+2. Clique em **Importar de outra pasta…** e escolha a pasta principal (ou a `bin\`) do seu Larp. O launcher copia `D3D12\`, `dlss\`, `fsr\` e as DLLs MSVC pra `bin\`, e o selo fica **Instaladas**.
+3. Nas **Otimizações do Windows**, clique em:
+   - **NVIDIA Shader Heap 1024 MiB** (aceite o pedido de admin): evita o crash `0x887A0005` (Device Lost).
+   - **Exclusão no Defender** (aceite o pedido de admin): o antivírus para de escanear os blobs de shader a cada boot.
+   - **Memória virtual**, se o PC tem 16 GB de RAM. O passo a passo está logo abaixo.
+
+<details>
+<summary><b>Como configurar a memória virtual (pagefile) com 16 GB de RAM</b></summary>
+
+1. Na janela que abrir, vá em **Avançado** → **Desempenho (Configurações)** → **Avançado** → **Memória virtual (Alterar…)**.
+2. Desmarque **Gerenciar automaticamente…**.
+3. No SSD com mais espaço (ex.: `D:`), escolha **Tamanho personalizado**:
+   - **Tamanho inicial:** `16384` MB
+   - **Tamanho máximo:** `32768` MB
+4. Clique em **Definir** → **OK** e reinicie o Windows.
+
+</details>
+
+<details>
+<summary><b>Notebook com GPU integrada + NVIDIA (ex.: Lenovo LOQ)</b></summary>
+
+Abra **Configurações do Windows → Sistema → Tela → Elementos gráficos**, adicione `D:\Larp\bin\larp.exe` e marque **Alto desempenho (NVIDIA RTX …)**.
+
+</details>
+
+### Volta 4 · Escolher o perfil da sua placa
+
+<img src=".github/readme/perfis.webp" alt="Aba Perfis: quatro cards coloridos numerados de 01 a 04, com o selo Ideal p/ seu PC no perfil LOQ 4 GB Turbo" width="100%">
+
+Abra **Perfis** e clique em **Aplicar perfil** no card da sua placa. O selo branco **Ideal p/ seu PC** já marca o certo pela VRAM detectada.
+
+| # | Perfil | Placas | Acerto |
+|:-:|---|---|---|
+| 01 | **LOQ 4 GB Turbo (Sem RT)** ⭐ | RTX 2050 / 3050 4 GB | Series S · **Sem RT** · 720p DLSS Performance · MVFG 2× · texturas −2 níveis · stream `3200 MB` · draw calls otimizados |
+| 02 | **LOQ 4 GB (Com RT)** | RTX 2050 / 3050 4 GB (quem quer RT) | Series S · RT ligado · 720p DLSS Performance · MVFG 2× · cópias na RAM · stream `2600 MB` |
+| 03 | **Notebook 6 GB** | RTX 3050 6 GB / RTX 4050 | Series S · RT ligado · 1080p DLSS Balanced · MVFG 2× · texturas −1 nível · stream `3000 MB` |
+| 04 | **PC / Note 8 GB+** | RTX 3060 / 4060 / 3070+ | Series X · RT ligado · 1080p DLSS Quality · texturas completas · stream automático |
+
+### Volta 5 · Ajuste fino e largada
+
+<img src=".github/readme/jogar-config.webp" alt="Configurações rápidas da tela Jogar: console, resolução, upscaler, frame generation, limite de FPS, stream budget e o modo Sem RT" width="100%">
+
+Tudo na tela **Jogar** salva sozinho assim que você clica:
+
+- **Perfil do console:** `Series S` (use `Series X` só com 8 GB de VRAM ou mais).
+- **Resolução:** `1280 × 720 (720p)` em 4 GB, pra VRAM ficar abaixo do limite e o FPS alto.
+- **Upscaler:** `DLSS` + `Performance` (ou `Balanced`, se sobrar GPU).
+- **Frame Generation:** `2×` + **`MVFG`**. O MVFG usa só **8 MB de VRAM**, contra ~62 MB do FSR FG.
 - **Limite de FPS:** `60`.
-- **Stream Budget:**
-  - **`2700 MB`** *(padrão recomendado para 4 GB)* — equilíbrio entre FPS alto, pouca VRAM extra e zero travamentos em scripts/interações.
-  - **`3200 MB`** — se notar qualquer textura/prop demorando a carregar em áreas densas (usa um pouco mais de VRAM).
-  - **`2200 MB`** — apenas se precisar segurar a VRAM no mínimo absoluto.
-- **Modo Sem RT (Stand-In 4 GB):** deixe **ligado (`Sem RT`)** em placas de 4 GB para máximo FPS e estabilidade.
+- **Stream budget:** `3200 MB` é o padrão pra 4 GB (zero recusas). Use `2700 MB` pra segurar um pouco mais de VRAM e `2200 MB` só no aperto.
+- **Modo Sem RT:** deixe **ligado** em placas de 4 GB.
 
-### 3. Primeira Inicialização (Compilação de Pipelines)
-1. Clique no botão **`▶ Jogar`** no canto inferior direito do launcher.
-2. **Na primeira vez** (ou ao alternar entre `Sem RT` e `RT ON`), o jogo vai compilar o cache de shaders/pipelines — **espere a barra no topo da tela chegar em 100%** (teclado, mouse e controle ficam pausados de propósito até terminar).
-3. **Da segunda vez em diante**, o jogo entra direto em cerca de **20 segundos**!
+Depois é só clicar em **JOGAR**. Na primeira vez (ou ao alternar entre Sem RT e RT ligado), o jogo compila o cache de shaders: **espere a barra no topo chegar em 100%**. Teclado, mouse e controle ficam pausados de propósito até terminar. Da segunda vez em diante, ele entra em uns **20 segundos**.
 
----
+<br>
 
-## Dicas Extras para Lenovo LOQ / Notebooks 4 GB
+## 🎛️ Ajustes de box (Avançado)
 
-- **Jogue na tomada em Modo Desempenho:** no Lenovo LOQ, aperte **`Fn + Q`** até o LED do botão power ficar **vermelho** (libera o limite de energia da RTX 2050 e da CPU). Use suporte elevado para boa ventilação.
-- **Desative o NVIDIA Overlay** (no NVIDIA App → Configurações → Sobreposição NVIDIA): libera **~400 MB de VRAM** na hora!
-- **Pause o Wallpaper Engine** e feche abas pesadas do navegador / Discord acelerado por hardware antes de jogar — em placa de 4 GB, cada 300–500 MB livres de VRAM fazem diferença direta no FPS e nos engasgos.
+<img src=".github/readme/avancado.webp" alt="Aba Avançado com chaves do motor 4 GB e sliders de stream budget, pipelines, threads de compilação e mips" width="100%">
 
----
+Pra quem quer mexer no motor: redução de draw calls, cópias de shadow na RAM, float rápido NVIDIA e sliders de stream budget, limite de pipelines, threads de compilação do cache, mips na VRAM, reserva mínima de RAM e espera por pipeline. Cada ajuste mostra a variável `LARP_*` que ele grava.
 
-## Atalhos Úteis Dentro do Jogo
+<br>
+
+## 🕹️ Painel do piloto
 
 | Tecla | Função |
 |---|---|
-| **`F9`** | Liga/desliga o overlay de desempenho (FPS, frametime, VRAM) |
-| **`F10`** | Abre o menu de configurações ao vivo (resolução, DLSS, MVFG, texturas, controles) |
-| **`F7`** | Alterna visão em primeira pessoa |
-| **`F8`** | Alterna auto-centralização da câmera no veículo (`auto` / `off` / `on`) |
-| **`Alt + Enter`** | Alterna janela / tela cheia sem bordas |
+| **`F9`** | Liga e desliga o overlay de desempenho (FPS, frametime, VRAM) |
+| **`F10`** | Menu de configurações ao vivo (resolução, DLSS, MVFG, texturas, controles) |
+| **`F7`** | Alterna a visão em primeira pessoa |
+| **`F8`** | Alterna a centralização da câmera no veículo (`auto` / `off` / `on`) |
+| **`Alt + Enter`** | Alterna entre janela e tela cheia sem bordas |
 
----
+**Dicas de pista pro Lenovo LOQ e notebooks de 4 GB:**
 
-## Como Atualizar o larpandoLOQ
+- **Na tomada, em Modo Desempenho:** aperte **`Fn + Q`** até o LED do botão power ficar **vermelho**. Use um suporte elevado pra ventilar.
+- **Desligue o NVIDIA Overlay** (NVIDIA App → Configurações → Sobreposição): libera ~400 MB de VRAM na hora.
+- **Pause o Wallpaper Engine** e feche abas pesadas e o Discord com aceleração de hardware. Em 4 GB, cada 300 a 500 MB livres aparecem no FPS.
 
-Quando sair uma versão nova:
-1. Abra o `larpandoLOQ-launcher.exe`.
-2. Vá em **`Console`** (ou clique em **`Updates`** no canto inferior esquerdo).
-3. Clique em **`Verificar nova versão`** → **`Instalar`**.
+<br>
 
-O atualizador baixa o `.zip` da Release mais recente no GitHub e atualiza **somente** `bin\larp.exe`, `bin\shader-replace\` e `BUILD.txt` — seus **saves, cache de shaders e configurações continuam intactos**.
+## 🔁 Revisão: como atualizar
 
----
+<img src=".github/readme/console.webp" alt="Aba Console: versão instalada ao lado da versão no GitHub, novidades da release e botão de atualizar" width="100%">
 
-## Compilar do Código-Fonte
+O launcher confere o GitHub sozinho ao abrir. Quando sair versão nova:
 
-O projeto é compilado automaticamente via GitHub Actions em [`.github/workflows/rtx2050-build.yml`](.github/workflows/rtx2050-build.yml) (motor `larp.exe` com `-C target-cpu=x86-64-v3`, Fat LTO + testes + pacote) e [`.github/workflows/launcher-build.yml`](.github/workflows/launcher-build.yml) (build rápido só do launcher).
+1. Aparece o aviso **Nova versão disponível** (e o selo **Novo** no menu **Console**).
+2. Clique em **Atualizar e reiniciar**.
+3. Ele baixa o pacote, troca `bin\larp.exe`, `bin\shader-replace\`, `BUILD.txt` e o próprio launcher, reinicia e mostra o que mudou.
 
-Para compilar localmente no Windows (Rust stable + Visual Studio C++ x64 Build Tools + Windows SDK):
+**Saves, cache de shaders e configurações continuam intactos.**
 
-```powershell
-# Compilar o motor larp.exe (x86-64-v3)
-$env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
-cargo build --release -p larp
+<br>
 
-# Compilar o launcher nativo (com ícone LOQ embutido via build.rs)
-cargo build --manifest-path launcher/Cargo.toml --release
+## 🧰 Oficina: compilar do código-fonte
+
+O GitHub Actions compila tudo em [`rtx2050-build.yml`](.github/workflows/rtx2050-build.yml) (motor `larp.exe` com `x86-64-v3`, Fat LTO, testes e pacote) e em [`launcher-build.yml`](.github/workflows/launcher-build.yml) (só o launcher, rápido).
+
+<details>
+<summary><b>Compilar no seu PC</b></summary>
+
+Precisa de: Rust stable, Visual Studio com **Desenvolvimento para desktop com C++** (MSVC x64 + Windows SDK) e o WebView2. Rode no **PowerShell** (no Git Bash, o `link` do MSYS atrapalha o linker do MSVC).
+
+1. Compile o motor:
+
+   ```powershell
+   $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+   cargo build --release -p larp
+   ```
+
+2. Compile o launcher (Tauri; a interface em `launcher/ui/` vai embutida no `.exe` e o ícone é gerado no `build.rs`):
+
+   ```powershell
+   cargo build --manifest-path launcher/Cargo.toml --release
+   ```
+
+3. Rode os testes do launcher:
+
+   ```powershell
+   cargo test --manifest-path launcher/Cargo.toml
+   ```
+
+</details>
+
+<details>
+<summary><b>Planta do launcher</b></summary>
+
+```text
+launcher/
+├── Cargo.toml            Tauri 2, ureq, zip, rfd
+├── build.rs              gera o ícone .ico em tempo de build (sem binário no git)
+├── tauri.conf.json       janela sem borda, CSP e pasta da interface
+├── capabilities/         permissões da janela (eventos, minimizar, arrastar)
+├── src/
+│   ├── main.rs           ponto de entrada
+│   ├── app.rs            comandos e eventos entre a interface e o Rust
+│   ├── config.rs         options.ini, user.env, settings.ini e launcher.json
+│   ├── hardware.rs       diagnóstico (nvidia-smi, energia, OneDrive, play.log)
+│   ├── profiles.rs       os 4 perfis em 1 clique
+│   ├── runner.rs         abre o jogo, importa DLLs, ações de admin
+│   └── updater.rs        GitHub Releases, download e troca do próprio .exe
+└── ui/
+    ├── index.html        estrutura da janela
+    ├── style.css         tema carmesim, cards e animações
+    ├── app.js            telas, fundo de pontos e chamadas ao Rust
+    └── fonts/            Chakra Petch e Inter Tight (OFL)
 ```
 
----
+</details>
 
-## Créditos e Licença
+<br>
 
-O **larpandoLOQ** é um fork comunitário baseado em:
+## 🏆 Equipe e licença
 
-- **[LarpCity (`larp`)](https://github.com/larpcity/larp)** (`GPL-3.0-or-later`) e todos os seus contribuidores e mantenedores.
-- **CNF (`larp` commit `1c2a608`)**, **[VIctory](https://github.com/Marvisak/VIctory)** (Marvisak e contribuidores, incluindo os stand-ins No-RT originalmente inspirados no fork GTX 1660 / beloooo), **[Darner](https://github.com/tyr0nsur/Darner)** e **[XCL](https://github.com/ivall/xcl)**.
+O **larpandoLOQ** é um fork comunitário feito sobre:
+
+- **[LarpCity (`larp`)](https://github.com/larpcity/larp)** (`GPL-3.0-or-later`), com todos os seus contribuidores e mantenedores.
+- **CNF (`larp` commit `1c2a608`)**, **[VIctory](https://github.com/Marvisak/VIctory)** (Marvisak e contribuidores, incluindo os stand-ins Sem RT inspirados no fork GTX 1660 / beloooo), **[Darner](https://github.com/tyr0nsur/Darner)** e **[XCL](https://github.com/ivall/xcl)**.
 
 Distribuído sob a licença **GPL-3.0-or-later**. Veja [LICENSE](LICENSE).
+
+<br>
+
+<div align="center">
+  <a href="https://hydra-labs-studio.vercel.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/readme/desenvolvido-por-hydra-labs-escuro.svg">
+      <source media="(prefers-color-scheme: light)" srcset=".github/readme/desenvolvido-por-hydra-labs-claro.svg">
+      <img src=".github/readme/desenvolvido-por-hydra-labs-escuro.svg" alt="Desenvolvido por Hydra Labs" width="196" height="28">
+    </picture>
+  </a>
+</div>
