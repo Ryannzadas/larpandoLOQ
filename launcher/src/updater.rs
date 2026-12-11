@@ -116,7 +116,12 @@ pub fn read_installed_version(root: &Path) -> InstalledVersion {
     let build_release = build_txt.as_deref().and_then(parse_build_release);
     let version_file = fs::read_to_string(root.join(VERSION_FILE))
         .ok()
-        .and_then(|raw| raw.lines().next().map(|l| l.trim().to_string()))
+        .and_then(|raw| {
+            raw.trim_start_matches('\u{feff}')
+                .lines()
+                .next()
+                .map(|l| l.trim().to_string())
+        })
         .filter(|s| !s.is_empty());
 
     // Pick the newest known tag across VERSION.txt, BUILD.txt Release:, and the compiled launcher tag
@@ -386,7 +391,7 @@ pub fn take_post_update_notice(root: &Path) -> Option<AppliedUpdateNotice> {
     let path = root.join(UPDATE_NOTICE_FILE);
     let raw = fs::read_to_string(&path).ok()?;
     let _ = fs::remove_file(&path);
-    serde_json::from_str(&raw).ok()
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()
 }
 
 fn write_post_update_notice(root: &Path, notice: &AppliedUpdateNotice) -> Result<(), String> {

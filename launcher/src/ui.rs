@@ -480,143 +480,148 @@ impl eframe::App for LauncherApp {
                     ui.add_space(3.0);
                 }
 
-                // Bottom pinned GitHub + Version/Update card
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    let avail = self.release_availability();
-                    let card_border = if avail == Some(UpdateAvailability::Available) {
-                        LOQ_CYAN.linear_multiply(0.65)
-                    } else if self.post_update_notice.is_some() {
-                        OK_GREEN.linear_multiply(0.55)
-                    } else {
-                        BORDER_SUBTLE
-                    };
-                    let dot_col = match avail {
-                        Some(UpdateAvailability::Available) => LOQ_CYAN,
-                        Some(UpdateAvailability::UpToDate | UpdateAvailability::Ahead) => OK_GREEN,
-                        None => TEXT_DIM,
-                    };
+                // Bottom pinned GitHub + Version/Update card (top-down with spacer so inner vertical frame never expands)
+                let avail = self.release_availability();
+                let footer_h = if avail == Some(UpdateAvailability::Available) {
+                    126.0
+                } else {
+                    118.0
+                };
+                ui.add_space((ui.available_height() - footer_h).max(16.0));
 
-                    egui::Frame::new()
-                        .fill(BG_CARD)
-                        .stroke(Stroke::new(1.0, card_border))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 5.0;
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 5.0;
-                                    theme::status_dot(ui, dot_col);
-                                    ui.label(
-                                        RichText::new(&self.installed_version.tag)
-                                            .size(11.5)
-                                            .strong()
-                                            .color(TEXT_PRIMARY),
-                                    );
-                                    if let Some(sha) = self.installed_version.short_commit() {
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new(sha)
-                                                        .monospace()
-                                                        .size(10.0)
-                                                        .color(TEXT_DIM),
-                                                );
-                                            },
-                                        );
-                                    }
-                                });
+                ui.label(
+                    RichText::new(format!("{}", self.root.display()))
+                        .size(10.0)
+                        .color(TEXT_DIM),
+                );
+                ui.add_space(6.0);
 
-                                if self.installing_update {
-                                    ui.label(
-                                        RichText::new("Instalando atualização...")
-                                            .size(10.5)
-                                            .strong()
-                                            .color(LOQ_CYAN),
+                // GitHub Fork Card Button
+                let gh_btn = egui::Button::new(
+                    RichText::new("GitHub • larpandoLOQ")
+                        .size(12.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(Color32::from_rgb(33, 38, 52))
+                .stroke(Stroke::new(1.0, BORDER_DIM))
+                .corner_radius(CornerRadius::same(8))
+                .min_size(Vec2::new(ui.available_width(), 34.0));
+                if ui.add(gh_btn).clicked() {
+                    runner::open_path_or_url("https://github.com/Ryannzadas/larpandoLOQ");
+                }
+
+                ui.add_space(8.0);
+
+                let card_border = if avail == Some(UpdateAvailability::Available) {
+                    LOQ_CYAN.linear_multiply(0.65)
+                } else if self.post_update_notice.is_some() {
+                    OK_GREEN.linear_multiply(0.55)
+                } else {
+                    BORDER_SUBTLE
+                };
+                let dot_col = match avail {
+                    Some(UpdateAvailability::Available) => LOQ_CYAN,
+                    Some(UpdateAvailability::UpToDate | UpdateAvailability::Ahead) => OK_GREEN,
+                    None => TEXT_DIM,
+                };
+
+                egui::Frame::new()
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0, card_border))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                theme::status_dot(ui, dot_col);
+                                ui.label(
+                                    RichText::new(&self.installed_version.tag)
+                                        .size(11.5)
+                                        .strong()
+                                        .color(TEXT_PRIMARY),
+                                );
+                                if let Some(sha) = self.installed_version.short_commit() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(sha)
+                                                    .monospace()
+                                                    .size(10.0)
+                                                    .color(TEXT_DIM),
+                                            );
+                                        },
                                     );
-                                } else if avail == Some(UpdateAvailability::Available)
-                                    && let Some(rel) = self.release.clone()
-                                {
-                                    let btn = egui::Button::new(
-                                        RichText::new(format!("Nova: {} →", rel.tag_name))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(LOQ_RED)
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(ui.available_width(), 24.0));
-                                    if ui.add(btn).clicked() {
-                                        self.tab = Tab::Console;
-                                    }
-                                } else {
-                                    ui.horizontal(|ui| {
-                                        let status_label = if self.checking_release {
-                                            ("Verificando...", TEXT_DIM)
-                                        } else if matches!(
-                                            avail,
-                                            Some(UpdateAvailability::UpToDate | UpdateAvailability::Ahead)
-                                        ) {
-                                            ("Atualizado", OK_GREEN)
-                                        } else {
-                                            ("Versão instalada", TEXT_DIM)
-                                        };
-                                        ui.label(
-                                            RichText::new(status_label.0)
-                                                .size(10.5)
-                                                .strong()
-                                                .color(status_label.1),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let link = ui.add_enabled(
-                                                    !self.checking_release,
-                                                    egui::Button::new(
-                                                        RichText::new("Checar")
-                                                            .size(10.5)
-                                                            .color(TEXT_SECONDARY),
-                                                    )
-                                                    .frame(false),
-                                                );
-                                                if link.clicked() {
-                                                    self.tab = Tab::Console;
-                                                    self.trigger_release_check(ctx.clone(), false);
-                                                }
-                                            },
-                                        );
-                                    });
                                 }
                             });
+
+                            if self.installing_update {
+                                ui.label(
+                                    RichText::new("Instalando atualização...")
+                                        .size(10.5)
+                                        .strong()
+                                        .color(LOQ_CYAN),
+                                );
+                            } else if avail == Some(UpdateAvailability::Available)
+                                && let Some(rel) = self.release.clone()
+                            {
+                                let btn = egui::Button::new(
+                                    RichText::new(format!("Nova: {} →", rel.tag_name))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(LOQ_RED)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(Vec2::new(ui.available_width(), 24.0));
+                                if ui.add(btn).clicked() {
+                                    self.tab = Tab::Console;
+                                }
+                            } else {
+                                ui.horizontal(|ui| {
+                                    let status_label = if self.checking_release {
+                                        ("Verificando...", TEXT_DIM)
+                                    } else if matches!(
+                                        avail,
+                                        Some(UpdateAvailability::UpToDate | UpdateAvailability::Ahead)
+                                    ) {
+                                        ("Atualizado", OK_GREEN)
+                                    } else {
+                                        ("Versão instalada", TEXT_DIM)
+                                    };
+                                    ui.label(
+                                        RichText::new(status_label.0)
+                                            .size(10.5)
+                                            .strong()
+                                            .color(status_label.1),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let link = ui.add_enabled(
+                                                !self.checking_release,
+                                                egui::Button::new(
+                                                    RichText::new("Checar")
+                                                        .size(10.5)
+                                                        .color(TEXT_SECONDARY),
+                                                )
+                                                .frame(false),
+                                            );
+                                            if link.clicked() {
+                                                self.tab = Tab::Console;
+                                                self.trigger_release_check(ctx.clone(), false);
+                                            }
+                                        },
+                                    );
+                                });
+                            }
                         });
-
-                    ui.add_space(8.0);
-
-                    // GitHub Fork Card Button
-                    let gh_btn = egui::Button::new(
-                        RichText::new("GitHub • larpandoLOQ")
-                            .size(12.0)
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(Color32::from_rgb(33, 38, 52))
-                    .stroke(Stroke::new(1.0, BORDER_DIM))
-                    .corner_radius(CornerRadius::same(8))
-                    .min_size(Vec2::new(ui.available_width(), 34.0));
-                    if ui.add(gh_btn).clicked() {
-                        runner::open_path_or_url("https://github.com/Ryannzadas/larpandoLOQ");
-                    }
-
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!("{}", self.root.display()))
-                            .size(10.0)
-                            .color(TEXT_DIM),
-                    );
-                });
+                    });
             });
 
         // 2. Anchored Bottom Action Bar (Status left, Secondary + Primary Play CTA right)
