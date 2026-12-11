@@ -153,7 +153,7 @@ fn probe_power_plan() -> String {
     text.trim().to_string()
 }
 
-fn is_process_running(image_name: &str) -> bool {
+pub fn is_process_running(image_name: &str) -> bool {
     let Ok(out) = hidden_cmd("tasklist")
         .args(["/FI", &format!("IMAGENAME eq {image_name}"), "/NH"])
         .output()

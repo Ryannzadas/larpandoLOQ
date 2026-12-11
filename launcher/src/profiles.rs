@@ -28,7 +28,7 @@ impl HardwarePreset {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Loq4GbTurboNoRt => {
-                "Ideal p/ RTX 2050 / 3050 4 GB: desliga RT (stand-in 1660), 720p DLSS Perf + MVFG 2x, stream 2700 MB, draw calls otimizados."
+                "Ideal p/ RTX 2050 / 3050 4 GB: desliga RT (stand-in 1660), 720p DLSS Perf + MVFG 2x, stream 3200 MB (zero recusas), draw calls otimizados."
             }
             Self::Loq4GbWithRt => {
                 "Mantém Ray Tracing ligado em 4 GB VRAM com cópias de shadow na RAM L0, stream 2600 MB e 720p DLSS Perf + MVFG 2x."
@@ -64,7 +64,7 @@ impl HardwarePreset {
         match self {
             Self::Loq4GbTurboNoRt => {
                 cfg.console = ConsoleProfile::SeriesS;
-                cfg.stream_budget_mb = 2700;
+                cfg.stream_budget_mb = 3200;
                 cfg.ray_tracing = false;
                 cfg.resolution = "1280x720".into();
                 cfg.upscaler = "dlss".into();

@@ -8,12 +8,15 @@ use crate::theme::{
     NavIcon, OK_GREEN, OK_GREEN_BG, TEXT_DIM, TEXT_PRIMARY, TEXT_SECONDARY, WARN_AMBER,
     WARN_AMBER_BG,
 };
-use crate::updater::{self, ReleaseInfo};
+use crate::updater::{
+    self, AppliedUpdateNotice, InstallOutcome, InstalledVersion, ReleaseInfo, UpdateAvailability,
+    UpdateProgress,
+};
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -25,9 +28,16 @@ enum Tab {
 }
 
 enum BgMessage {
-    Hardware(SystemSnapshot, String),
-    ReleaseCheck(Result<Option<ReleaseInfo>, String>),
-    UpdateInstall(Result<String, String>),
+    Hardware(SystemSnapshot, String, InstalledVersion),
+    ReleaseCheck {
+        result: Result<Option<ReleaseInfo>, String>,
+        silent: bool,
+    },
+    UpdateProgress {
+        target_tag: String,
+        progress: UpdateProgress,
+    },
+    UpdateFinished(Result<InstallOutcome, String>),
     ActionDone(Result<String, String>),
 }
 
@@ -36,14 +46,20 @@ pub struct LauncherApp {
     tab: Tab,
     cfg: LauncherConfig,
     snap: Option<SystemSnapshot>,
+    installed_version: InstalledVersion,
+    post_update_notice: Option<AppliedUpdateNotice>,
+    dismissed_update_banner: bool,
     log_tail: String,
     probing: bool,
     running_child: Option<Child>,
     status_banner: Option<(Color32, String)>,
     import_saves_too: bool,
     release: Option<ReleaseInfo>,
+    last_release_err: Option<String>,
     checking_release: bool,
     installing_update: bool,
+    update_progress: Option<(String, UpdateProgress)>,
+    pending_exit_at: Option<Instant>,
     tx: mpsc::Sender<BgMessage>,
     rx: Receiver<BgMessage>,
 }
@@ -52,6 +68,9 @@ impl LauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::configure_theme(&cc.egui_ctx);
         let root = runner::runtime_root();
+        updater::cleanup_old_launcher_binary_async(root.clone());
+        let post_update_notice = updater::take_post_update_notice(&root);
+        let installed_version = updater::read_installed_version(&root);
         let cfg = LauncherConfig::load(&root);
         let (tx, rx) = mpsc::channel();
 
@@ -60,18 +79,25 @@ impl LauncherApp {
             tab: Tab::Play,
             cfg,
             snap: None,
+            installed_version,
+            post_update_notice,
+            dismissed_update_banner: false,
             log_tail: "Carregando logs...".into(),
             probing: false,
             running_child: None,
             status_banner: None,
             import_saves_too: true,
             release: None,
+            last_release_err: None,
             checking_release: false,
             installing_update: false,
+            update_progress: None,
+            pending_exit_at: None,
             tx,
             rx,
         };
         app.trigger_probe(cc.egui_ctx.clone());
+        app.trigger_release_check(cc.egui_ctx.clone(), true);
         app
     }
 
@@ -85,37 +111,85 @@ impl LauncherApp {
         std::thread::spawn(move || {
             let snap = SystemSnapshot::probe(&root);
             let tail = hardware::tail_latest_play_log(&root, 60);
-            let _ = tx.send(BgMessage::Hardware(snap, tail));
+            let installed = updater::read_installed_version(&root);
+            let _ = tx.send(BgMessage::Hardware(snap, tail, installed));
             ctx.request_repaint();
         });
     }
 
-    fn trigger_release_check(&mut self, ctx: egui::Context) {
+    fn trigger_release_check(&mut self, ctx: egui::Context, silent: bool) {
         if self.checking_release {
             return;
         }
         self.checking_release = true;
+        if !silent {
+            self.last_release_err = None;
+        }
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let res = updater::check_latest_release();
-            let _ = tx.send(BgMessage::ReleaseCheck(res));
+            let result = updater::check_latest_release();
+            let _ = tx.send(BgMessage::ReleaseCheck { result, silent });
             ctx.request_repaint();
         });
     }
 
-    fn trigger_update_install(&mut self, zip_url: String, ctx: egui::Context) {
+    fn trigger_update_install(&mut self, rel: ReleaseInfo, ctx: egui::Context) {
         if self.installing_update || self.running_child.is_some() {
             return;
         }
         self.installing_update = true;
-        self.set_banner(LOQ_CYAN, "Baixando e aplicando atualização do GitHub...");
+        self.dismissed_update_banner = true;
+        self.post_update_notice = None;
+        self.status_banner = None;
+        let target_tag = rel.tag_name.clone();
+        self.update_progress = Some((
+            target_tag.clone(),
+            UpdateProgress::Downloading {
+                downloaded: 0,
+                total: rel.zip_size,
+            },
+        ));
+
         let root = self.root.clone();
+        let installed = self.installed_version.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let res = updater::install_release_zip(&zip_url, &root);
-            let _ = tx.send(BgMessage::UpdateInstall(res));
+            let res = updater::download_and_install_release(&rel, &installed, &root, |progress| {
+                let _ = tx.send(BgMessage::UpdateProgress {
+                    target_tag: target_tag.clone(),
+                    progress,
+                });
+                ctx.request_repaint();
+            });
+
+            match res {
+                Ok(outcome) => {
+                    // Brief pause so the user clearly sees the "Reiniciando..." step before the window swaps.
+                    std::thread::sleep(Duration::from_millis(450));
+                    match updater::spawn_relaunch(&outcome.relaunch_exe, &root) {
+                        Ok(()) => {
+                            let _ = tx.send(BgMessage::UpdateFinished(Ok(outcome)));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(BgMessage::UpdateFinished(Err(e)));
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(BgMessage::UpdateFinished(Err(e)));
+                }
+            }
             ctx.request_repaint();
         });
+    }
+
+    fn release_availability(&self) -> Option<UpdateAvailability> {
+        let rel = self.release.as_ref()?;
+        Some(updater::check_availability(&self.installed_version, rel))
+    }
+
+    fn has_newer_release(&self) -> bool {
+        self.release_availability() == Some(UpdateAvailability::Available)
     }
 
     fn set_banner(&mut self, color: Color32, msg: impl Into<String>) {
@@ -156,40 +230,76 @@ impl LauncherApp {
     fn poll_background(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                BgMessage::Hardware(snap, tail) => {
+                BgMessage::Hardware(snap, tail, installed) => {
                     self.probing = false;
                     self.snap = Some(snap);
                     self.log_tail = tail;
+                    self.installed_version = installed;
                 }
-                BgMessage::ReleaseCheck(res) => {
+                BgMessage::ReleaseCheck { result, silent } => {
                     self.checking_release = false;
-                    match res {
+                    match result {
                         Ok(Some(rel)) => {
-                            self.set_banner(
-                                LOQ_CYAN,
-                                format!("Nova release no GitHub: {} ({})", rel.name, rel.tag_name),
-                            );
-                            self.release = Some(rel);
+                            self.last_release_err = None;
+                            let avail = updater::check_availability(&self.installed_version, &rel);
+                            self.release = Some(rel.clone());
+                            if avail == UpdateAvailability::Available {
+                                self.dismissed_update_banner = false;
+                                if !silent {
+                                    self.set_banner(
+                                        LOQ_CYAN,
+                                        format!(
+                                            "Nova versão disponível: {} (instalada: {}). Clique em Atualizar e Reiniciar!",
+                                            rel.tag_name, self.installed_version.tag
+                                        ),
+                                    );
+                                }
+                            } else if !silent {
+                                self.set_banner(
+                                    OK_GREEN,
+                                    format!(
+                                        "Tudo atualizado! Você já está na última versão ({}).",
+                                        self.installed_version.display_label()
+                                    ),
+                                );
+                            }
                         }
                         Ok(None) => {
-                            self.set_banner(
-                                TEXT_SECONDARY,
-                                "Você já está na build mais recente (nenhuma Release nova no GitHub).",
-                            );
+                            self.last_release_err = None;
+                            if !silent {
+                                self.set_banner(
+                                    TEXT_SECONDARY,
+                                    format!(
+                                        "Nenhuma release encontrada no GitHub (local: {}).",
+                                        self.installed_version.display_label()
+                                    ),
+                                );
+                            }
                         }
-                        Err(e) => self.set_banner(WARN_AMBER, e),
+                        Err(e) => {
+                            self.last_release_err = Some(e.clone());
+                            if !silent {
+                                self.set_banner(WARN_AMBER, e);
+                            }
+                        }
                     }
                 }
-                BgMessage::UpdateInstall(res) => {
-                    self.installing_update = false;
-                    match res {
-                        Ok(msg) => {
-                            self.set_banner(OK_GREEN, msg);
-                            self.trigger_probe(ctx.clone());
-                        }
-                        Err(e) => self.set_banner(ERR_RED, e),
-                    }
+                BgMessage::UpdateProgress { target_tag, progress } => {
+                    self.update_progress = Some((target_tag, progress));
                 }
+                BgMessage::UpdateFinished(res) => match res {
+                    Ok(_) => {
+                        self.pending_exit_at = Some(Instant::now());
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ctx.request_repaint();
+                    }
+                    Err(e) => {
+                        self.installing_update = false;
+                        self.update_progress = None;
+                        self.set_banner(ERR_RED, e);
+                        self.trigger_probe(ctx.clone());
+                    }
+                },
                 BgMessage::ActionDone(res) => match res {
                     Ok(msg) => {
                         self.set_banner(OK_GREEN, msg);
@@ -198,6 +308,17 @@ impl LauncherApp {
                     Err(e) => self.set_banner(WARN_AMBER, e),
                 },
             }
+        }
+
+        if let Some(started) = self.pending_exit_at {
+            if started.elapsed() > Duration::from_millis(600) {
+                std::process::exit(0);
+            }
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+
+        if self.installing_update {
+            ctx.request_repaint_after(Duration::from_millis(60));
         }
 
         if let Some(child) = self.running_child.as_mut() {
@@ -276,21 +397,7 @@ impl LauncherApp {
             .as_ref()
             .map(|s| !s.missing_runtime_parts().is_empty())
             .unwrap_or(false);
-        self.running_child.is_none() && self.cfg.game_dir_valid() && !missing
-    }
-
-    fn short_build_tag(&self) -> String {
-        if let Ok(raw) = std::fs::read_to_string(self.root.join("BUILD.txt")) {
-            for line in raw.lines() {
-                if let Some(rest) = line.strip_prefix("Commit:") {
-                    let sha = rest.trim();
-                    if sha.len() >= 8 {
-                        return sha[..8].to_string();
-                    }
-                }
-            }
-        }
-        "rtx2050".to_string()
+        !self.installing_update && self.running_child.is_none() && self.cfg.game_dir_valid() && !missing
     }
 }
 
@@ -313,6 +420,7 @@ impl eframe::App for LauncherApp {
                 ui.add_space(22.0);
 
                 let warns = self.warning_count();
+                let has_update = self.has_newer_release();
                 let nav_items: [(Tab, NavIcon, &str, Option<(String, Color32, Color32)>); 5] = [
                     (Tab::Play, NavIcon::Play, "Jogar", None),
                     (Tab::Profiles, NavIcon::Profiles, "Perfis", None),
@@ -327,7 +435,16 @@ impl eframe::App for LauncherApp {
                         },
                     ),
                     (Tab::Advanced, NavIcon::Sliders, "Avançado", None),
-                    (Tab::Console, NavIcon::Console, "Console", None),
+                    (
+                        Tab::Console,
+                        NavIcon::Console,
+                        "Console",
+                        if has_update {
+                            Some(("NOVO".to_string(), LOQ_CYAN, LOQ_CYAN_BG))
+                        } else {
+                            None
+                        },
+                    ),
                 ];
 
                 for (tab, icon, label, badge) in nav_items {
@@ -365,35 +482,114 @@ impl eframe::App for LauncherApp {
 
                 // Bottom pinned GitHub + Version/Update card
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    let tag = self.short_build_tag();
+                    let avail = self.release_availability();
+                    let card_border = if avail == Some(UpdateAvailability::Available) {
+                        LOQ_CYAN.linear_multiply(0.65)
+                    } else if self.post_update_notice.is_some() {
+                        OK_GREEN.linear_multiply(0.55)
+                    } else {
+                        BORDER_SUBTLE
+                    };
+                    let dot_col = match avail {
+                        Some(UpdateAvailability::Available) => LOQ_CYAN,
+                        Some(UpdateAvailability::UpToDate | UpdateAvailability::Ahead) => OK_GREEN,
+                        None => TEXT_DIM,
+                    };
+
                     egui::Frame::new()
                         .fill(BG_CARD)
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .stroke(Stroke::new(1.0, card_border))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(tag).monospace().size(11.0).strong().color(TEXT_PRIMARY));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let link = ui.add_enabled(
-                                        !self.checking_release,
-                                        egui::Button::new(
-                                            RichText::new(if self.checking_release {
-                                                "Checando..."
-                                            } else {
-                                                "Updates"
-                                            })
-                                            .size(11.0)
-                                            .color(TEXT_SECONDARY),
-                                        )
-                                        .frame(false),
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 5.0;
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    theme::status_dot(ui, dot_col);
+                                    ui.label(
+                                        RichText::new(&self.installed_version.tag)
+                                            .size(11.5)
+                                            .strong()
+                                            .color(TEXT_PRIMARY),
                                     );
-                                    if link.clicked() {
-                                        self.tab = Tab::Console;
-                                        self.trigger_release_check(ctx.clone());
+                                    if let Some(sha) = self.installed_version.short_commit() {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(sha)
+                                                        .monospace()
+                                                        .size(10.0)
+                                                        .color(TEXT_DIM),
+                                                );
+                                            },
+                                        );
                                     }
                                 });
+
+                                if self.installing_update {
+                                    ui.label(
+                                        RichText::new("Instalando atualização...")
+                                            .size(10.5)
+                                            .strong()
+                                            .color(LOQ_CYAN),
+                                    );
+                                } else if avail == Some(UpdateAvailability::Available)
+                                    && let Some(rel) = self.release.clone()
+                                {
+                                    let btn = egui::Button::new(
+                                        RichText::new(format!("Nova: {} →", rel.tag_name))
+                                            .size(11.0)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(LOQ_RED)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(6))
+                                    .min_size(Vec2::new(ui.available_width(), 24.0));
+                                    if ui.add(btn).clicked() {
+                                        self.tab = Tab::Console;
+                                    }
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        let status_label = if self.checking_release {
+                                            ("Verificando...", TEXT_DIM)
+                                        } else if matches!(
+                                            avail,
+                                            Some(UpdateAvailability::UpToDate | UpdateAvailability::Ahead)
+                                        ) {
+                                            ("Atualizado", OK_GREEN)
+                                        } else {
+                                            ("Versão instalada", TEXT_DIM)
+                                        };
+                                        ui.label(
+                                            RichText::new(status_label.0)
+                                                .size(10.5)
+                                                .strong()
+                                                .color(status_label.1),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let link = ui.add_enabled(
+                                                    !self.checking_release,
+                                                    egui::Button::new(
+                                                        RichText::new("Checar")
+                                                            .size(10.5)
+                                                            .color(TEXT_SECONDARY),
+                                                    )
+                                                    .frame(false),
+                                                );
+                                                if link.clicked() {
+                                                    self.tab = Tab::Console;
+                                                    self.trigger_release_check(ctx.clone(), false);
+                                                }
+                                            },
+                                        );
+                                    });
+                                }
                             });
                         });
 
@@ -467,6 +663,9 @@ impl eframe::App for LauncherApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG_BASE).inner_margin(Margin::symmetric(28, 18)))
             .show(ctx, |ui| {
+                self.render_post_update_card(ui);
+                self.render_available_update_bar(ui, ctx);
+
                 if let Some((col, msg)) = self.status_banner.clone() {
                     let bg = if col == OK_GREEN {
                         OK_GREEN_BG
@@ -510,10 +709,339 @@ impl eframe::App for LauncherApp {
                         Tab::Console => self.render_console_tab(ui, ctx),
                     });
             });
+
+        // 4. Centered Update Progress Modal (blocks accidental clicks while downloading/restarting)
+        self.render_update_modal(ctx);
     }
 }
 
 impl LauncherApp {
+    /// Prominent green confirmation card shown once right after the launcher restarts from an update.
+    fn render_post_update_card(&mut self, ui: &mut egui::Ui) {
+        let Some(notice) = self.post_update_notice.clone() else {
+            return;
+        };
+
+        let mut dismiss = false;
+        let mut open_console = false;
+
+        egui::Frame::new()
+            .fill(OK_GREEN_BG)
+            .stroke(Stroke::new(1.2, OK_GREEN.linear_multiply(0.75)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(14, 11))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.horizontal(|ui| {
+                        theme::status_dot(ui, OK_GREEN);
+                        let title = if notice.was_reinstall {
+                            "Reinstalação aplicada e launcher reiniciado!"
+                        } else {
+                            "Atualização aplicada e launcher reiniciado!"
+                        };
+                        ui.label(RichText::new(title).size(13.0).strong().color(Color32::WHITE));
+                        ui.add_space(4.0);
+                        let badge_txt = if notice.was_reinstall {
+                            notice.to_tag.clone()
+                        } else {
+                            format!("{} → {}", notice.from_version, notice.to_tag)
+                        };
+                        theme::pill_badge(ui, &badge_txt, OK_GREEN, BG_INPUT);
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let ok_btn = egui::Button::new(
+                                RichText::new("Entendi").size(11.5).strong().color(Color32::WHITE),
+                            )
+                            .fill(OK_GREEN)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(Vec2::new(66.0, 24.0));
+                            if ui.add(ok_btn).clicked() {
+                                dismiss = true;
+                            }
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Ver novidades")
+                                            .size(11.5)
+                                            .color(TEXT_PRIMARY),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
+                                open_console = true;
+                            }
+                        });
+                    });
+
+                    let sha = notice
+                        .commit
+                        .as_deref()
+                        .map(|s| if s.len() >= 8 { &s[..8] } else { s })
+                        .unwrap_or("rtx2050");
+                    let scope = if notice.launcher_updated {
+                        "launcher + bin\\larp.exe"
+                    } else {
+                        "bin\\larp.exe"
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · build {} · {} arquivos atualizados ({}) · Saves, cache e configs intactos.",
+                            notice.to_name, sha, notice.files_updated, scope
+                        ))
+                        .size(11.5)
+                        .color(TEXT_PRIMARY),
+                    );
+
+                    let summary_lines = updater::summarize_release_notes(&notice.release_notes, 3);
+                    if !summary_lines.is_empty() {
+                        ui.add_space(2.0);
+                        for line in summary_lines {
+                            ui.label(RichText::new(line).size(11.0).color(TEXT_SECONDARY));
+                        }
+                    }
+                });
+            });
+        ui.add_space(12.0);
+
+        if open_console {
+            self.tab = Tab::Console;
+        }
+        if dismiss {
+            self.post_update_notice = None;
+        }
+    }
+
+    /// Compact 1-line notification strip shown on top of the Play/Profiles/Setup tabs whenever
+    /// a newer release is detected on GitHub.
+    fn render_available_update_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.dismissed_update_banner
+            || self.post_update_notice.is_some()
+            || self.installing_update
+            || self.tab == Tab::Console
+            || !self.has_newer_release()
+        {
+            return;
+        }
+        let Some(rel) = self.release.clone() else {
+            return;
+        };
+
+        egui::Frame::new()
+            .fill(LOQ_CYAN_BG)
+            .stroke(Stroke::new(1.0, LOQ_CYAN.linear_multiply(0.65)))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    theme::status_dot(ui, LOQ_CYAN);
+                    ui.label(
+                        RichText::new("Nova versão disponível:")
+                            .size(12.5)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    theme::pill_badge(ui, &rel.tag_name, LOQ_CYAN, BG_INPUT);
+                    if let Some(sz) = rel.zip_size {
+                        ui.label(
+                            RichText::new(format!("({})", updater::format_mb(sz)))
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
+                        );
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("×").size(14.0).color(TEXT_SECONDARY),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.dismissed_update_banner = true;
+                        }
+                        ui.add_space(4.0);
+                        if rel.zip_url.is_some() {
+                            let btn = egui::Button::new(
+                                RichText::new("Atualizar e Reiniciar")
+                                    .size(11.5)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(OK_GREEN)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(Vec2::new(0.0, 26.0));
+                            if ui
+                                .add_enabled(self.running_child.is_none(), btn)
+                                .on_disabled_hover_text("Feche o jogo antes de atualizar")
+                                .clicked()
+                            {
+                                self.trigger_update_install(rel.clone(), ctx.clone());
+                            }
+                            ui.add_space(6.0);
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Ver novidades")
+                                        .size(11.5)
+                                        .color(TEXT_PRIMARY),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.tab = Tab::Console;
+                        }
+                    });
+                });
+            });
+        ui.add_space(10.0);
+    }
+
+    /// Full-window dark scrim + centered progress dialog during live download, extract, and restart.
+    fn render_update_modal(&self, ctx: &egui::Context) {
+        let Some((target_tag, progress)) = self.update_progress.as_ref() else {
+            return;
+        };
+
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("loq_update_scrim"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+                ui.painter().rect_filled(
+                    rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(8, 9, 13, 215),
+                );
+            });
+
+        egui::Area::new(egui::Id::new("loq_update_modal"))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let (stage_badge, stage_col, headline, detail, fraction, bar_text) = match progress {
+                    UpdateProgress::Downloading { downloaded, total } => {
+                        let frac = total
+                            .filter(|&t| t > 0)
+                            .map(|t| (*downloaded as f32 / t as f32).clamp(0.0, 1.0))
+                            .unwrap_or(0.15);
+                        let lbl = match total {
+                            Some(t) if *t > 0 => format!(
+                                "{} / {} ({:.0}%)",
+                                updater::format_mb(*downloaded),
+                                updater::format_mb(*t),
+                                frac * 100.0
+                            ),
+                            _ => updater::format_mb(*downloaded),
+                        };
+                        (
+                            "ETAPA 1/3 · DOWNLOAD",
+                            LOQ_CYAN,
+                            format!("Baixando {target_tag}..."),
+                            "Conectado ao GitHub Releases (Ryannzadas/larpandoLOQ).".to_string(),
+                            frac,
+                            lbl,
+                        )
+                    }
+                    UpdateProgress::Extracting {
+                        current,
+                        total,
+                        file_name,
+                    } => {
+                        let frac = if *total > 0 {
+                            (*current as f32 / *total as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.5
+                        };
+                        (
+                            "ETAPA 2/3 · INSTALAÇÃO",
+                            LOQ_CYAN,
+                            format!("Instalando {target_tag}..."),
+                            format!("Atualizando {file_name} ({current}/{total})"),
+                            frac,
+                            format!("{current} / {total} arquivos"),
+                        )
+                    }
+                    UpdateProgress::Restarting { to_tag } => (
+                        "ETAPA 3/3 · REINICIANDO",
+                        OK_GREEN,
+                        format!("{to_tag} instalado!"),
+                        "Reiniciando o larpandoLOQ Launcher automaticamente...".to_string(),
+                        1.0,
+                        "100% — Reiniciando...".to_string(),
+                    ),
+                };
+
+                egui::Frame::new()
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.5, stage_col.linear_multiply(0.8)))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(22))
+                    .show(ui, |ui| {
+                        ui.set_width(430.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            ui.horizontal(|ui| {
+                                let pill_bg = if stage_col == OK_GREEN {
+                                    OK_GREEN_BG
+                                } else {
+                                    LOQ_CYAN_BG
+                                };
+                                theme::pill_badge(ui, stage_badge, stage_col, pill_bg);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} → {}",
+                                                self.installed_version.tag, target_tag
+                                            ))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(TEXT_SECONDARY),
+                                        );
+                                    },
+                                );
+                            });
+
+                            ui.label(
+                                RichText::new(headline)
+                                    .size(19.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.label(RichText::new(detail).size(12.5).color(TEXT_SECONDARY));
+
+                            ui.add(
+                                egui::ProgressBar::new(fraction)
+                                    .desired_height(20.0)
+                                    .fill(stage_col)
+                                    .text(RichText::new(bar_text).size(11.5).strong().color(Color32::WHITE)),
+                            );
+
+                            ui.label(
+                                RichText::new(
+                                    "Seus saves, cache de shaders e configurações permanecem intactos.",
+                                )
+                                .size(11.0)
+                                .color(TEXT_DIM),
+                            );
+                        });
+                    });
+            });
+    }
     /// Vodka-style clean Play screen: Quick Settings with auto-save + No-RT card + compact telemetry strip.
     fn render_play_tab(&mut self, ui: &mut egui::Ui) {
         theme::split_headline(ui, "Pronto pra ", "jogar");
@@ -697,7 +1225,7 @@ impl LauncherApp {
         theme::setting_row(
             ui,
             "Stream Budget",
-            "Pool de streaming na RAM (2700 MB = sweet spot 4 GB sem travar interações).",
+            "Pool de streaming na RAM (3200 MB = zero recusas em 4 GB sem travar celular/texturas).",
             |ui| {
                 if theme::segmented_u32(
                     ui,
@@ -872,7 +1400,7 @@ impl LauncherApp {
             HardwarePreset::Loq4GbTurboNoRt => (
                 LOQ_RED,
                 LOQ_RED_BG,
-                &["Sem RT", "720p DLSS Perf", "MVFG 2x", "2700 MB"],
+                &["Sem RT", "720p DLSS Perf", "MVFG 2x", "3200 MB"],
             ),
             HardwarePreset::Loq4GbWithRt => (
                 LOQ_PURPLE,
@@ -1365,7 +1893,7 @@ impl LauncherApp {
                     ui.horizontal(|ui| {
                         let mut auto = self.cfg.stream_budget_mb == 0;
                         if ui.checkbox(&mut auto, "Auto").changed() {
-                            self.cfg.stream_budget_mb = if auto { 0 } else { 2700 };
+                            self.cfg.stream_budget_mb = if auto { 0 } else { 3200 };
                             changed = true;
                         }
                         if self.cfg.stream_budget_mb > 0
@@ -1425,29 +1953,38 @@ impl LauncherApp {
         theme::surface_card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("ATUALIZADOR DO FORK").size(11.0).strong().color(TEXT_DIM));
+                    ui.label(
+                        RichText::new("ATUALIZADOR AUTOMÁTICO (GITHUB RELEASES)")
+                            .size(11.0)
+                            .strong()
+                            .color(TEXT_DIM),
+                    );
                     ui.add_space(3.0);
                     ui.label(
                         RichText::new(
-                            "Atualiza bin\\larp.exe, shader-replace\\ e BUILD.txt mantendo seus saves, cache e configs.",
+                            "Atualiza bin\\larp.exe, shader-replace\\, BUILD.txt e o próprio launcher, reiniciando automaticamente e preservando saves, cache e configs.",
                         )
                         .size(12.0)
                         .color(TEXT_SECONDARY),
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::secondary_button(ui, "Abrir Releases").clicked() {
+                    if theme::secondary_button(ui, "Abrir GitHub").clicked() {
                         runner::open_path_or_url(updater::RELEASES_URL);
                     }
                     ui.add_space(6.0);
                     if ui
                         .add_enabled(
-                            !self.checking_release,
+                            !self.checking_release && !self.installing_update,
                             egui::Button::new(
-                                RichText::new("Verificar nova versão")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(Color32::WHITE),
+                                RichText::new(if self.checking_release {
+                                    "Verificando..."
+                                } else {
+                                    "Verificar agora"
+                                })
+                                .size(12.5)
+                                .strong()
+                                .color(Color32::WHITE),
                             )
                             .fill(LOQ_RED)
                             .corner_radius(CornerRadius::same(7))
@@ -1455,40 +1992,197 @@ impl LauncherApp {
                         )
                         .clicked()
                     {
-                        self.trigger_release_check(ctx.clone());
+                        self.trigger_release_check(ctx.clone(), false);
                     }
                 });
             });
+
+            ui.add_space(10.0);
+
+            // Version comparison box: Installed vs GitHub Latest
+            let avail = self.release_availability();
+            egui::Frame::new()
+                .fill(BG_INPUT)
+                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                RichText::new("VERSÃO INSTALADA")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(TEXT_DIM),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&self.installed_version.tag)
+                                        .size(13.5)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
+                                if let Some(sha) = self.installed_version.short_commit() {
+                                    ui.label(
+                                        RichText::new(format!("· commit {sha}"))
+                                            .monospace()
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "· Launcher v{}",
+                                        updater::LAUNCHER_VERSION
+                                    ))
+                                    .size(11.0)
+                                    .color(TEXT_DIM),
+                                );
+                            });
+                        });
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            match avail {
+                                Some(UpdateAvailability::Available) => {
+                                    theme::pill_badge(ui, "NOVA VERSÃO", LOQ_CYAN, LOQ_CYAN_BG);
+                                }
+                                Some(UpdateAvailability::UpToDate) => {
+                                    theme::pill_badge(ui, "ATUALIZADO", OK_GREEN, OK_GREEN_BG);
+                                }
+                                Some(UpdateAvailability::Ahead) => {
+                                    theme::pill_badge(
+                                        ui,
+                                        "BUILD LOCAL MAIS NOVA",
+                                        LOQ_PURPLE,
+                                        LOQ_PURPLE_BG,
+                                    );
+                                }
+                                None if self.checking_release => {
+                                    theme::pill_badge(ui, "VERIFICANDO...", TEXT_SECONDARY, BG_CARD);
+                                }
+                                None => {
+                                    theme::pill_badge(ui, "SEM CONEXÃO", WARN_AMBER, WARN_AMBER_BG);
+                                }
+                            }
+                        });
+                    });
+                });
+
+            if let Some(err) = &self.last_release_err {
+                ui.add_space(6.0);
+                ui.label(RichText::new(err).size(11.5).color(WARN_AMBER));
+            }
 
             if let Some(rel) = self.release.clone() {
                 ui.add_space(10.0);
                 theme::hairline(ui);
                 ui.add_space(8.0);
+
                 ui.horizontal(|ui| {
-                    theme::pill_badge(ui, &rel.tag_name, OK_GREEN, OK_GREEN_BG);
+                    let is_newer = avail == Some(UpdateAvailability::Available);
+                    let (tag_fg, tag_bg) = if is_newer {
+                        (LOQ_CYAN, LOQ_CYAN_BG)
+                    } else {
+                        (OK_GREEN, OK_GREEN_BG)
+                    };
+                    theme::pill_badge(ui, &rel.tag_name, tag_fg, tag_bg);
                     ui.label(RichText::new(&rel.name).strong().color(Color32::WHITE));
+                    if let Some(date) = rel
+                        .published_at
+                        .as_deref()
+                        .and_then(updater::format_release_date)
+                    {
+                        ui.label(
+                            RichText::new(format!("· {date}"))
+                                .size(11.5)
+                                .color(TEXT_DIM),
+                        );
+                    }
+                    if let Some(sz) = rel.zip_size {
+                        ui.label(
+                            RichText::new(format!(
+                                "· {} ({})",
+                                rel.zip_name.as_deref().unwrap_or("pacote .zip"),
+                                updater::format_mb(sz)
+                            ))
+                            .size(11.5)
+                            .color(TEXT_DIM),
+                        );
+                    }
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(zip_url) = rel.zip_url {
-                            let label = format!(
-                                "Instalar ({})",
-                                rel.zip_name.as_deref().unwrap_or("pacote .zip")
-                            );
+                        if rel.zip_url.is_some() {
+                            let (label, fill) = if is_newer {
+                                (
+                                    format!("Atualizar para {} e Reiniciar", rel.tag_name),
+                                    OK_GREEN,
+                                )
+                            } else {
+                                (
+                                    format!("Reinstalar {} e Reiniciar", rel.tag_name),
+                                    Color32::from_rgb(38, 43, 56),
+                                )
+                            };
+                            let btn = egui::Button::new(
+                                RichText::new(label)
+                                    .size(12.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(fill)
+                            .stroke(if is_newer {
+                                Stroke::NONE
+                            } else {
+                                Stroke::new(1.0, BORDER_DIM)
+                            })
+                            .corner_radius(CornerRadius::same(7))
+                            .min_size(Vec2::new(0.0, 30.0));
                             if ui
                                 .add_enabled(
                                     !self.installing_update && self.running_child.is_none(),
-                                    egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
-                                        .fill(OK_GREEN)
-                                        .corner_radius(CornerRadius::same(7)),
+                                    btn,
                                 )
+                                .on_disabled_hover_text("Feche o jogo antes de instalar")
                                 .clicked()
                             {
-                                self.trigger_update_install(zip_url, ctx.clone());
+                                self.trigger_update_install(rel.clone(), ctx.clone());
                             }
                         } else if ui.button("Abrir página").clicked() {
                             runner::open_path_or_url(&rel.html_url);
                         }
                     });
                 });
+
+                let notes = updater::summarize_release_notes(&rel.body, 8);
+                if !notes.is_empty() {
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(BG_INPUT)
+                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.label(
+                                    RichText::new("O QUE MUDOU NESTA VERSÃO")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(TEXT_DIM),
+                                );
+                                for line in notes {
+                                    ui.label(
+                                        RichText::new(line)
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                }
+                            });
+                        });
+                }
             }
         });
 

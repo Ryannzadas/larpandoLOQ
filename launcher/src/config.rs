@@ -76,7 +76,7 @@ impl Default for LauncherConfig {
             console: ConsoleProfile::SeriesS,
             skip_intro: true,
             frame_rate: 60,
-            stream_budget_mb: 2700,
+            stream_budget_mb: 3200,
             ray_tracing: false,
             resolution: "1280x720".into(),
             upscaler: "dlss".into(),
