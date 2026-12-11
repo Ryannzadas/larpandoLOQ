@@ -114,4 +114,4 @@ jobs:
           $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "${{ inputs.release_tag }}" }
           gh release create $tag larpandoLOQ-pack.zip `
             --title "larpandoLOQ $tag (RTX 2050 / LOQ 4GB + Launcher)" `
-            --notes "Pacote pronto do larpandoLOQ com launcher nativo (larpandoLOQ-launcher.exe), modo Sem RT com stand-ins (#1918/#3083/#3084/#4576), pack 4 GB VRAM e otimizacoes Cache:NONE (#3746/#2606/#2640/#1881). Extraia fora do OneDrive e abra o launcher!"
+            --notes "Pacote pronto do larpandoLOQ com launcher nativo (larpandoLOQ-launcher.exe), modo Sem RT com stand-ins (#1918/#3083/#3084/#4576), pack 4 GB VRAM e otimizacoes Cache:NONE (#3746/#2606/#1881/#4097). Extraia fora do OneDrive e abra o launcher!"
